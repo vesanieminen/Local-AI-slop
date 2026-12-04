@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>Ferrofluid — liquid metal, pulled by an invisible magnet</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; overflow: hidden; background: #05060a; color: #e8e8ea;
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    -webkit-user-select: none; user-select: none;
+  }
+  #gl {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    display: block; touch-action: none; cursor: crosshair;
+  }
+  .ui {
+    position: fixed; left: 0; right: 0; z-index: 2; pointer-events: none;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: calc(10px + env(safe-area-inset-top)) 14px 0;
+    gap: 10px;
+  }
+  .ui.bottom { top: auto; bottom: 0; justify-content: center; padding: 0 14px calc(14px + env(safe-area-inset-bottom)); }
+  h1 {
+    margin: 0; font-size: 15px; font-weight: 700; letter-spacing: .14em;
+    text-transform: uppercase; color: #cfd6e4;
+    text-shadow: 0 1px 8px rgba(0,0,0,.8);
+  }
+  h1 small { display: block; font-size: 10px; font-weight: 500; letter-spacing: .06em; text-transform: none; color: #7d8494; margin-top: 2px; }
+  .btns { display: flex; gap: 8px; pointer-events: auto; }
+  button {
+    pointer-events: auto; appearance: none; border: 1px solid #2a2f3d;
+    background: rgba(16,19,28,.72); color: #aab2c4; border-radius: 999px;
+    font: 600 11px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: .08em;
+    padding: 9px 13px; cursor: pointer; backdrop-filter: blur(6px);
+    transition: color .15s, border-color .15s;
+  }
+  button:hover { color: #e8ecf6; border-color: #4a5268; }
+  button.on { color: #9fd0ff; border-color: #33507a; }
+  #hint {
+    color: #828a9c; font-size: 12px; letter-spacing: .04em;
+    text-shadow: 0 1px 6px rgba(0,0,0,.9);
+    transition: opacity 1.2s ease; text-align: center;
+  }
+  #hint.gone { opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div class="ui">
+  <h1>Ferrofluid<small>magnetic liquid in a dish</small></h1>
+  <div class="btns">
+    <button id="bGrav" class="on">GRAVITY</button>
+    <button id="bTheme">THEME</button>
+    <button id="bReset">RESET</button>
+  </div>
+</div>
+<div class="ui bottom"><div id="hint">drag anywhere — the magnet follows · gravity off makes it float</div></div>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------ *
+ *  Ferrofluid — a petri dish of magnetic liquid.
+ *  ~2-3k particles with cohesion/repulsion (Lennard-Jones-ish, via a
+ *  spatial hash), pulled by a magnet you steer. Rendered as additive
+ *  Gaussian metaballs into a half-float buffer, then shaded per pixel:
+ *  field gradient -> normal -> fake environment + specular = liquid
+ *  metal. One HTML file, no libraries, no assets.
+ * ------------------------------------------------------------------ */
+
+const canvas = document.getElementById("gl");
+const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+if (!gl) { document.getElementById("hint").textContent = "WebGL2 required"; throw new Error("no webgl2"); }
+const floatOK = !!gl.getExtension("EXT_color_buffer_float");
+
+/* ---------------- tunables ---------------- */
+const VIEW = 1.18;            // world half-height of the visible view
+const DISH = 1.0;             // dish radius (world units)
+const MOBILE = Math.min(screen.width, screen.height) < 700 || ("ontouchstart" in window && matchMedia("(pointer:coarse)").matches);
+let N          = MOBILE ? 1300 : 2400;   // particle count
+let activeN    = N;                       // adaptive quality trims this
+let fboScale   = MOBILE ? 0.6 : 0.75;
+const H        = 0.05;        // interaction radius
+const R0       = 0.024;       // rest distance
+const GRAV     = 1.7;
+const VMAX     = 3.2;
+const DT       = 1 / 60;
+const RB       = 0.052;       // metaball blob world radius
+const FIELD_T  = 0.85;        // surface threshold
+const FIELD_W  = 0.22;
+const WEIGHT   = floatOK ? 1.0 : 0.1;    // 8-bit fallback accumulates fainter
+
+/* ---------------- themes ---------------- */
+const THEMES = [
+  { name: "OBSIDIAN", fluid: [0.012, 0.014, 0.020], env1: [0.020, 0.030, 0.055], env2: [0.14, 0.20, 0.32],
+    rim: [0.22, 0.34, 0.58], spec: 1.15, envK: 0.9, mag: [0.45, 0.65, 1.0] },
+  { name: "MERCURY",  fluid: [0.16, 0.17, 0.19],    env1: [0.05, 0.06, 0.09],    env2: [0.42, 0.47, 0.58],
+    rim: [0.55, 0.62, 0.75], spec: 1.5,  envK: 1.5, mag: [0.65, 0.80, 1.0] },
+  { name: "GOLD",     fluid: [0.16, 0.10, 0.02],    env1: [0.05, 0.03, 0.01],    env2: [0.55, 0.36, 0.10],
+    rim: [0.75, 0.50, 0.18], spec: 1.35, envK: 1.4, mag: [1.0, 0.75, 0.40] },
+];
+let themeIdx = 0;
+
+/* ---------------- seeded RNG (deterministic screenshots) ---------------- */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+let rng = mulberry32(1337);
+
+/* ---------------- particles ---------------- */
+let px, py, vx, vy, prevX, prevY;
+function spawn() {
+  rng = mulberry32(1337);
+  px = new Float32Array(N); py = new Float32Array(N);
+  vx = new Float32Array(N); vy = new Float32Array(N);
+  prevX = new Float32Array(N); prevY = new Float32Array(N);
+  // pool in the bottom ~2/3 of the dish: hex-ish lattice at ~rest spacing,
+  // then random fill so we always place exactly N particles
+  const s = 0.0245, Rin = DISH - 0.06;
+  let i = 0;
+  for (let gy = -Rin; gy < -0.05 && i < N; gy += s * 0.88) {
+    const rowOff = (Math.round(gy / (s * 0.88)) % 2) * s * 0.5;
+    for (let gx = -Rin; gx < Rin && i < N; gx += s) {
+      const x = gx + rowOff + (rng() - 0.5) * 0.010;
+      const y = gy + (rng() - 0.5) * 0.010;
+      if (x * x + y * y > Rin * Rin) continue;
+      px[i] = x; py[i] = y; i++;
+    }
+  }
+  while (i < N) {
+    const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * Rin;
+    const x = Math.cos(a) * r, y = -Math.abs(Math.sin(a) * r) * 0.9 - 0.05;
+    if (x * x + y * y > Rin * Rin) continue;
+    px[i] = x; py[i] = y; i++;
+  }
+  activeN = N;
+  simTime = 0;
+}
+
+/* ---------------- spatial hash ---------------- */
+const GN = Math.ceil((DISH * 2 + 0.4) / H);      // cells per side
+const GMIN = -(DISH + 0.2);
+const cellCount = new Int32Array(GN * GN + 1);
+const cellStart = new Int32Array(GN * GN + 1);
+const cellOf = new Int32Array(N);
+const items = new Int32Array(N);
+
+function buildGrid() {
+  cellCount.fill(0);
+  for (let i = 0; i < activeN; i++) {
+    let cx = ((px[i] - GMIN) / H) | 0, cy = ((py[i] - GMIN) / H) | 0;
+    cx = cx < 0 ? 0 : cx >= GN ? GN - 1 : cx;
+    cy = cy < 0 ? 0 : cy >= GN ? GN - 1 : cy;
+    const c = cy * GN + cx;
+    cellOf[i] = c; cellCount[c]++;
+  }
+  let sum = 0;
+  for (let c = 0; c < GN * GN; c++) { cellStart[c] = sum; sum += cellCount[c]; }
+  cellStart[GN * GN] = sum;
+  const cursor = cellCount; // reuse as write cursor
+  for (let c = 0; c < GN * GN; c++) cursor[c] = cellStart[c];
+  for (let i = 0; i < activeN; i++) items[cursor[cellOf[i]]++] = i;
+}
+
+/* ---------------- magnet ---------------- */
+const magnet = { x: 0, y: -0.15, tx: 0, ty: -0.15 };
+let interacting = false, lastInteract = -10;
+let gravityOn = true;
+
+function magnetTarget(t) {
+  if (magOff || magParked) return;
+  if (interacting) return;
+  if (t - lastInteract < 3.5) return;             // hold still briefly
+  // idle attract mode: a slow lissajous dip in and out of the pool
+  const a = t * 0.24;
+  magnet.tx = 0.55 * Math.cos(a);
+  magnet.ty = -0.16 + 0.42 * Math.sin(a * 1.31);
+}
+
+/* ---------------- physics step ----------------
+   Clavet-style "particle-based viscoelastic fluid":
+   forces -> advance -> pairwise viscosity + positional relaxation ->
+   velocity from the displacement that actually happened. Positional
+   relaxation is self-limiting, so the liquid can't boil the way
+   velocity-impulse pair forces do at this timestep. */
+
+function step(t) {
+  magnetTarget(t);
+  const mk = interacting ? 0.35 : 0.06;           // magnet glide speed
+  magnet.x += (magnet.tx - magnet.x) * mk;
+  magnet.y += (magnet.ty - magnet.y) * mk;
+  // keep the magnet inside the dish
+  const ml = Math.hypot(magnet.x, magnet.y);
+  if (ml > DISH * 0.92) { magnet.x *= DISH * 0.92 / ml; magnet.y *= DISH * 0.92 / ml; }
+
+  const H2 = H * H;
+
+  // 1) external forces into velocity
+  for (let i = 0; i < activeN; i++) {
+    let ax = 0, ay = gravityOn ? -GRAV : 0;
+    // magnet attraction: short-range inverse-square, capped — grabs the
+    // liquid into spikes up close but doesn't sling it across the dish
+    if (!magOff) {
+      const dx = magnet.x - px[i], dy = magnet.y - py[i];
+      const d = Math.hypot(dx, dy);
+      if (d < 1.4) {
+        const a = Math.min(14, 0.9 / (d * d + 0.05));
+        ax += a * dx / (d + 1e-6); ay += a * dy / (d + 1e-6);
+      }
+    }
+    vx[i] += ax * DT; vy[i] += ay * DT;
+  }
+
+  // 2) advance
+  for (let i = 0; i < activeN; i++) {
+    prevX[i] = px[i]; prevY[i] = py[i];
+    px[i] += vx[i] * DT; py[i] += vy[i] * DT;
+  }
+
+  // 3) positional relaxation on the advanced positions: incompressibility
+  //    (push overlapping pairs apart) + gentle cohesion (surface tension)
+  buildGrid();
+  for (let i = 0; i < activeN; i++) {
+    const cx = cellOf[i] % GN, cy = (cellOf[i] / GN) | 0;
+    for (let oy = -1; oy <= 1; oy++) {
+      const ry = cy + oy; if (ry < 0 || ry >= GN) continue;
+      for (let ox = -1; ox <= 1; ox++) {
+        const rx = cx + ox; if (rx < 0 || rx >= GN) continue;
+        const c = ry * GN + rx;
+        for (let k = cellStart[c], e = cellStart[c + 1]; k < e; k++) {
+          const j = items[k];
+          if (j <= i) continue;
+          const wx = px[j] - px[i], wy = py[j] - py[i];
+          const d2 = wx * wx + wy * wy;
+          if (d2 >= H2 || d2 < 1e-12) continue;
+          const dd = Math.sqrt(d2), nx = wx / dd, ny = wy / dd;
+          if (dd < R0) {
+            // incompressibility: push overlapping pairs apart, positionally
+            const push = (R0 - dd) * 0.3;
+            px[i] -= push * nx; py[i] -= push * ny;
+            px[j] += push * nx; py[j] += push * ny;
+          } else {
+            // gentle cohesion (surface tension): pull mid-range pairs together
+            const u = (dd - R0) / (H - R0);
+            const pull = (dd - R0) * 0.05 * (1 - u);
+            px[i] += pull * nx; py[i] += pull * ny;
+            px[j] -= pull * nx; py[j] -= pull * ny;
+          }
+        }
+      }
+    }
+  }
+
+  // 4) velocity from the displacement that actually happened — computed for
+  //    everyone first, so the viscosity blend below acts on real velocities
+  const rmax = DISH - 0.015;
+  const invDT = 1 / DT;
+  for (let i = 0; i < activeN; i++) {
+    vx[i] = (px[i] - prevX[i]) * invDT;
+    vy[i] = (py[i] - prevY[i]) * invDT;
+  }
+
+  // 4b) in-place XSPH blend over the same neighbour pairs: every particle
+  //     drifts toward its neighbours' velocity. Symmetric, so momentum is
+  //     conserved and sloshing dies — this is the liquid's viscosity.
+  buildGrid();
+  for (let i = 0; i < activeN; i++) {
+    const cx = cellOf[i] % GN, cy = (cellOf[i] / GN) | 0;
+    for (let oy = -1; oy <= 1; oy++) {
+      const ry = cy + oy; if (ry < 0 || ry >= GN) continue;
+      for (let ox = -1; ox <= 1; ox++) {
+        const rx = cx + ox; if (rx < 0 || rx >= GN) continue;
+        const c = ry * GN + rx;
+        for (let k = cellStart[c], e = cellStart[c + 1]; k < e; k++) {
+          const j = items[k];
+          if (j <= i) continue;
+          const wx = px[j] - px[i], wy = py[j] - py[i];
+          const d2 = wx * wx + wy * wy;
+          if (d2 >= H2 || d2 < 1e-12) continue;
+          const bl = 0.06 * (1 - Math.sqrt(d2 / H2));   // stronger up close
+          const dvx = (vx[j] - vx[i]) * bl, dvy = (vy[j] - vy[i]) * bl;
+          vx[i] += dvx; vy[i] += dvy;
+          vx[j] -= dvx; vy[j] -= dvy;
+        }
+      }
+    }
+  }
+
+  // 5) damping, clamp, hygiene, dish boundary
+  for (let i = 0; i < activeN; i++) {
+    vx[i] *= 0.985; vy[i] *= 0.985;
+    const sp = Math.hypot(vx[i], vy[i]);
+    if (sp > VMAX) { vx[i] *= VMAX / sp; vy[i] *= VMAX / sp; }
+
+    // numerical hygiene: a particle that ever goes non-finite is re-dropped
+    // into the pool instead of poisoning the neighbourhood with NaN
+    if (!isFinite(px[i]) || !isFinite(py[i]) || !isFinite(vx[i]) || !isFinite(vy[i])) {
+      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (DISH - 0.1);
+      px[i] = Math.cos(a) * r; py[i] = -Math.abs(Math.sin(a) * r) - 0.1;
+      prevX[i] = px[i]; prevY[i] = py[i];
+      vx[i] = 0; vy[i] = 0;
+      continue;
+    }
+
+    // dish boundary: project back, kill outward velocity, wall friction
+    const r = Math.hypot(px[i], py[i]);
+    if (r > rmax) {
+      const nx = px[i] / r, ny = py[i] / r;
+      px[i] = nx * rmax; py[i] = ny * rmax;
+      const vn = vx[i] * nx + vy[i] * ny;
+      if (vn > 0) {
+        vx[i] -= vn * nx; vy[i] -= vn * ny;
+        vx[i] *= 0.9; vy[i] *= 0.9;
+      }
+    }
+  }
+  simTime += DT;
+}
+let simTime = 0;
+
+/* ---------------- shaders ---------------- */
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+const blobProg = program(`#version 300 es
+  precision highp float;
+  in vec2 aPos;
+  uniform vec2 uView;        // clip-space scale (1/VIEW, aspect-corrected)
+  uniform float uPointSize;
+  void main() {
+    gl_Position = vec4(aPos * uView, 0.0, 1.0);
+    gl_PointSize = uPointSize;
+  }`, `#version 300 es
+  precision highp float;
+  uniform float uWeight;
+  out vec4 o;
+  void main() {
+    vec2 q = gl_PointCoord * 2.0 - 1.0;
+    float r2 = dot(q, q);
+    if (r2 > 1.0) discard;
+    float w = exp(-r2 * 3.2) * (1.0 - r2 * r2);
+    o = vec4(w * uWeight, 0.0, 0.0, 1.0);
+  }`);
+
+const postProg = program(`#version 300 es
+  void main() {
+    // fullscreen triangle from gl_VertexID — no attributes needed
+    vec2 p = vec2(float((gl_VertexID & 1) << 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p - 1.0, 0.0, 1.0);
+  }`, `#version 300 es
+  precision highp float;
+  uniform sampler2D uField;
+  uniform vec2 uRes;         // canvas backing size
+  uniform vec2 uFboRes;
+  uniform float uTime, uPixPerWorld, uWeight, uT, uW, uNormalK, uSpec, uEnvK;
+  uniform vec3 uFluid, uEnv1, uEnv2, uRim, uMagCol;
+  uniform vec2 uMagnet;
+  out vec4 o;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+  void main() {
+    vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uPixPerWorld;   // world coords
+    vec2 uv = gl_FragCoord.xy / uFboRes;
+    vec2 e = 1.0 / uFboRes;
+
+    float f  = texture(uField, uv).r / uWeight;
+    float fx = texture(uField, uv + vec2(e.x, 0.0)).r / uWeight;
+    float fy = texture(uField, uv + vec2(0.0, e.y)).r / uWeight;
+    vec2 grad = vec2(fx - f, fy - f);
+
+    float inside = smoothstep(uT - uW, uT + uW, f);
+    vec3 n = normalize(vec3(-grad * uNormalK, 1.0));
+
+    // background: deep radial gradient
+    float rr = length(p) / 1.6;
+    vec3 bg = mix(vec3(0.045, 0.055, 0.085), vec3(0.008, 0.010, 0.018), clamp(rr * rr * 1.6, 0.0, 1.0));
+    bg += vec3(0.02, 0.03, 0.05) * pow(max(0.0, 1.0 - abs(p.y + 0.9) * 0.8), 3.0);  // floor bounce light
+
+    // dish rim
+    float ring = exp(-abs(length(p) - ${DISH.toFixed(2)}) * 55.0) * 0.35
+               + smoothstep(0.006, 0.0, abs(length(p) - ${DISH.toFixed(2)})) * 0.5;
+    bg += vec3(0.35, 0.45, 0.65) * ring * 0.5;
+
+    // fluid shading
+    vec3 L = normalize(vec3(-0.35, 0.55, 0.75));
+    vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
+    vec3 env = mix(uEnv1, uEnv2, clamp(r.y * 0.5 + 0.5, 0.0, 1.0));
+    float spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 90.0);
+    float diff = max(dot(n, L), 0.0);
+    float fres = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.5);
+
+    vec3 fluid = uFluid
+      + env * (0.26 + 0.74 * fres) * uEnvK
+      + vec3(1.0, 0.98, 0.94) * spec * uSpec
+      + uRim * fres * 0.35
+      + uFluid * diff * 2.0;
+    float edge = inside * (1.0 - inside) * 4.0;
+    fluid += uRim * edge * 0.10;
+
+    vec3 col = mix(bg, fluid, inside);
+
+    // magnet glow
+    float md = length(p - uMagnet);
+    float pulse = 0.85 + 0.15 * sin(uTime * 5.0);
+    float glow = exp(-md * md * 14.0) * 0.30 + exp(-md * md * 160.0) * 0.85;
+    col += uMagCol * glow * pulse * (0.35 + 0.65 * inside);
+
+    // vignette + dither
+    vec2 vc = uv - 0.5;
+    col *= 1.0 - 0.45 * pow(dot(vc, vc) * 2.6, 1.6);
+    col += (hash(gl_FragCoord.xy + uTime) - 0.5) / 180.0;
+
+    o = vec4(col, 1.0);
+  }`);
+
+/* ---------------- GL objects ---------------- */
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, N * 8, gl.DYNAMIC_DRAW);
+const vaoBlob = gl.createVertexArray();
+gl.bindVertexArray(vaoBlob);
+const aPos = gl.getAttribLocation(blobProg, "aPos");
+gl.enableVertexAttribArray(aPos);
+gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 8, 0);
+const vaoPost = gl.createVertexArray();
+
+let fieldTex, fieldFbo, fboW = 0, fboH = 0;
+function makeField(w, h) {
+  if (fieldTex) { gl.deleteTexture(fieldTex); gl.deleteFramebuffer(fieldFbo); }
+  fieldTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, fieldTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, floatOK ? gl.RGBA16F : gl.RGBA8, w, h, 0,
+                gl.RGBA, floatOK ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  fieldFbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fieldFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fieldTex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  fboW = w; fboH = h;
+}
+
+let cw = 0, ch = 0, dpr = 1;
+function resize() {
+  dpr = Math.min(devicePixelRatio || 1, 1.75);
+  const w = Math.max(2, Math.round(canvas.clientWidth * dpr));
+  const h = Math.max(2, Math.round(canvas.clientHeight * dpr));
+  if (w === cw && h === ch) return;
+  cw = canvas.width = w; ch = canvas.height = h;
+  makeField(Math.max(2, Math.round(w * fboScale)), Math.max(2, Math.round(h * fboScale)));
+}
+addEventListener("resize", resize);
+
+/* ---------------- draw ---------------- */
+const uBlob = {
+  view: gl.getUniformLocation(blobProg, "uView"),
+  pt: gl.getUniformLocation(blobProg, "uPointSize"),
+  w: gl.getUniformLocation(blobProg, "uWeight"),
+};
+const uPost = {};
+for (const n of ["uField","uRes","uFboRes","uTime","uPixPerWorld","uWeight","uT","uW","uNormalK",
+                 "uSpec","uEnvK","uFluid","uEnv1","uEnv2","uRim","uMagCol","uMagnet"])
+  uPost[n] = gl.getUniformLocation(postProg, n);
+
+function draw(t) {
+  const aspect = cw / ch;
+  const pixPerWorld = ch / (2 * VIEW);
+
+  // upload particle positions (only active ones)
+  const pts = new Float32Array(activeN * 2);
+  for (let i = 0; i < activeN; i++) { pts[2 * i] = px[i]; pts[2 * i + 1] = py[i]; }
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, pts);
+
+  // pass 1: additive metaball field
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fieldFbo);
+  gl.viewport(0, 0, fboW, fboH);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(blobProg);
+  gl.bindVertexArray(vaoBlob);
+  gl.uniform2f(uBlob.view, 1 / (VIEW * aspect), 1 / VIEW);
+  gl.uniform1f(uBlob.pt, RB * 2 * pixPerWorld * fboScale);
+  gl.uniform1f(uBlob.w, WEIGHT);
+  gl.drawArrays(gl.POINTS, 0, activeN);
+
+  // pass 2: shade
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, cw, ch);
+  gl.disable(gl.BLEND);
+  gl.useProgram(postProg);
+  gl.bindVertexArray(vaoPost);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, fieldTex);
+  gl.uniform1i(uPost.uField, 0);
+  gl.uniform2f(uPost.uRes, cw, ch);
+  gl.uniform2f(uPost.uFboRes, fboW, fboH);
+  gl.uniform1f(uPost.uTime, t);
+  gl.uniform1f(uPost.uPixPerWorld, pixPerWorld);
+  gl.uniform1f(uPost.uWeight, WEIGHT);
+  gl.uniform1f(uPost.uT, FIELD_T);
+  gl.uniform1f(uPost.uW, FIELD_W);
+  gl.uniform1f(uPost.uNormalK, floatOK ? 5.5 : 55.0);
+  const th = THEMES[themeIdx];
+  gl.uniform1f(uPost.uSpec, th.spec);
+  gl.uniform1f(uPost.uEnvK, th.envK);
+  gl.uniform3fv(uPost.uFluid, th.fluid);
+  gl.uniform3fv(uPost.uEnv1, th.env1);
+  gl.uniform3fv(uPost.uEnv2, th.env2);
+  gl.uniform3fv(uPost.uRim, th.rim);
+  gl.uniform3fv(uPost.uMagCol, th.mag);
+  gl.uniform2f(uPost.uMagnet, magnet.x, magnet.y);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+/* ---------------- input ---------------- */
+const hint = document.getElementById("hint");
+function toWorld(ev) {
+  const r = canvas.getBoundingClientRect();
+  const s = Math.min(r.width, r.height) * 0.5 / VIEW;
+  return [(ev.clientX - r.left - r.width / 2) / s, (r.height / 2 - (ev.clientY - r.top)) / s];
+}
+canvas.addEventListener("pointerdown", ev => {
+  interacting = true; lastInteract = simTime;
+  canvas.setPointerCapture(ev.pointerId);
+  [magnet.tx, magnet.ty] = toWorld(ev);
+  hint.classList.add("gone");
+  ev.preventDefault();
+});
+canvas.addEventListener("pointermove", ev => {
+  if (!interacting) return;
+  lastInteract = simTime;
+  [magnet.tx, magnet.ty] = toWorld(ev);
+  ev.preventDefault();
+});
+const endPointer = ev => { interacting = false; lastInteract = simTime; };
+canvas.addEventListener("pointerup", endPointer);
+canvas.addEventListener("pointercancel", endPointer);
+
+document.getElementById("bGrav").addEventListener("click", ev => {
+  gravityOn = !gravityOn;
+  ev.target.classList.toggle("on", gravityOn);
+});
+const bTheme = document.getElementById("bTheme");
+const syncThemeBtn = () => { bTheme.textContent = THEMES[themeIdx].name; };
+bTheme.addEventListener("click", () => {
+  themeIdx = (themeIdx + 1) % THEMES.length;
+  syncThemeBtn();
+});
+syncThemeBtn();
+document.getElementById("bReset").addEventListener("click", () => { spawn(); });
+
+/* ---------------- adaptive quality ---------------- */
+let emaDt = 16, slowFrames = 0;
+function adapt(dt) {
+  emaDt += (dt - emaDt) * 0.05;
+  if (emaDt > 26) slowFrames++; else slowFrames = Math.max(0, slowFrames - 2);
+  if (slowFrames > 90) {
+    slowFrames = 0;
+    if (activeN > 700) activeN = Math.max(700, (activeN * 0.85) | 0);
+    else if (fboScale > 0.45) {
+      fboScale = 0.45;
+      makeField(Math.round(cw * fboScale), Math.round(ch * fboScale));
+    }
+  }
+}
+
+/* ---------------- main loop ---------------- */
+const params = new URLSearchParams(location.search);
+const preSteps = Math.min(5000, parseInt(params.get("steps") || "0", 10) || 0);
+// warm-up: with ?steps= run exactly that many (deterministic screenshots);
+// otherwise settle the pool ~400 steps so visitors land past the initial splash
+const warmSteps = preSteps > 0 ? preSteps : 400;
+const warmT0 = preSteps > 0 ? parseFloat(params.get("t") || "10.8") : warmSteps * DT;
+// debug: ?magx=&magy= parks the magnet (far away = disabled), ?mag=0 disables pull
+if (params.has("magx")) magnet.tx = magnet.x = parseFloat(params.get("magx"));
+if (params.has("magy")) magnet.ty = magnet.y = parseFloat(params.get("magy"));
+const magOff = params.get("mag") === "0";
+const magParked = params.has("magx") || params.has("magy");
+if (params.get("grav") === "0") gravityOn = false;
+const themeParam = parseInt(params.get("theme") || "", 10);
+if (themeParam >= 0 && themeParam < THEMES.length) themeIdx = themeParam;
+document.getElementById("bGrav").classList.toggle("on", gravityOn);
+
+spawn();
+resize();
+
+window.__ferro = { ready: false, steps: 0, n: N, active: () => activeN, fps: 0, stats: null,
+  pstate: () => {
+    let bad = 0, out = 0, slow = 0;
+    let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
+    for (let i = 0; i < activeN; i++) {
+      if (!isFinite(px[i]) || !isFinite(py[i])) { bad++; continue; }
+      const r = Math.hypot(px[i], py[i]);
+      if (r > DISH + 0.01) out++;
+      if (Math.hypot(vx[i], vy[i]) < 0.01) slow++;
+      if (px[i] < minx) minx = px[i]; if (px[i] > maxx) maxx = px[i];
+      if (py[i] < miny) miny = py[i]; if (py[i] > maxy) maxy = py[i];
+    }
+    return { n: activeN, bad, out, slow, minx: +minx.toFixed(3), maxx: +maxx.toFixed(3), miny: +miny.toFixed(3), maxy: +maxy.toFixed(3) };
+  } };
+
+/* pixel probe: read back the metaball field FBO (same frame as the draw, so
+   it's valid without preserveDrawingBuffer) and summarize the fluid: total
+   mass, centroid and surface extent. Lets headless checks assert the sim is
+   alive and where the liquid actually is. */
+function probePixels() {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fieldFbo);
+  const n = fboW * fboH;
+  let sum = 0, sx = 0, sy = 0, surface = 0;
+  if (floatOK) {
+    const f = new Float32Array(n * 4);
+    gl.readPixels(0, 0, fboW, fboH, gl.RGBA, gl.FLOAT, f);
+    for (let y = 0; y < fboH; y++) {
+      for (let x = 0; x < fboW; x++) {
+        const v = f[(y * fboW + x) * 4];
+        if (v <= 0.001) continue;
+        sum += v; sx += v * x; sy += v * y;
+        if (v > FIELD_T) surface++;
+      }
+    }
+  } else {
+    const b = new Uint8Array(n * 4);
+    gl.readPixels(0, 0, fboW, fboH, gl.RGBA, gl.UNSIGNED_BYTE, b);
+    for (let i = 0; i < n; i++) {
+      const v = b[4 * i] / 255;
+      if (v <= 0.001) continue;
+      const x = i % fboW, y = (i / fboW) | 0;
+      sum += v; sx += v * x; sy += v * y;
+      if (v > FIELD_T * WEIGHT) surface++;
+    }
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const pixPerWorldFbo = fboH / (2 * VIEW);
+  const cxw = sum ? (sx / sum - fboW / 2) / pixPerWorldFbo : 0;
+  const cyw = sum ? (sy / sum - fboH / 2) / pixPerWorldFbo : 0; // readPixels row 0 = bottom
+  let vavg = 0, hot = 0;
+  for (let i = 0; i < activeN; i++) {
+    const v = Math.hypot(vx[i], vy[i]);
+    vavg += v;
+    if (py[i] > 0.3) hot++;
+  }
+  window.__ferro.stats = {
+    mass: +sum.toFixed(1),
+    centroid: [+cxw.toFixed(3), +cyw.toFixed(3)],
+    surfacePx: surface,
+    vavg: +(vavg / activeN).toFixed(3),
+    highFrac: +(hot / activeN).toFixed(3),
+  };
+}
+
+try {
+  for (let i = 0; i < warmSteps; i++) step(warmT0 - (warmSteps - i) * DT);
+  simTime = warmT0; // keep the idle-magnet clock continuous with the warm-up
+  window.__ferro.steps = warmSteps;
+} catch (err) {
+  window.__ferro.prerollError = String(err && err.stack || err);
+}
+
+let last = performance.now(), fpsAcc = 0, fpsN = 0;
+function frame(now) {
+  const dt = now - last; last = now;
+  adapt(dt);
+  step(simTime + DT);
+  draw(now / 1000);
+  fpsAcc += dt; fpsN++;
+  if (fpsN >= 30) { window.__ferro.fps = Math.round(1000 / (fpsAcc / fpsN)); fpsAcc = 0; fpsN = 0; probePixels(); }
+  window.__ferro.ready = true;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
