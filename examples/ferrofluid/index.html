@@ -53,8 +53,6 @@
 <div class="ui">
   <h1>Ferrofluid<small>magnetic liquid in a dish</small></h1>
   <div class="btns">
-    <button id="bSnow" class="on">SNOW</button>
-    <button id="bWater" class="on">WATER</button>
     <button id="bBg">VOID</button>
     <button id="bGrav" class="on">GRAVITY</button>
     <button id="bTheme">THEME</button>
@@ -71,10 +69,9 @@
  *  spatial hash), pulled by a magnet you steer. Rendered as additive
  *  Gaussian metaballs into a half-float buffer, then shaded per pixel:
  *  field gradient -> normal -> fake environment + specular = liquid
- *  metal. Snow drifts over the scene, water drops fall in and splash
- *  the pool, the PRISM theme turns the fluid into iridescent
- *  oil-slick rainbow, and the backdrop cycles void/stars/aurora/grid.
- *  One HTML file, no libraries, no assets.
+ *  metal. Six materials — mercury, obsidian, gold, the iridescent
+ *  oil-slick PRISM, matte snow and clear water — over four
+ *  switchable backdrops. One HTML file, no libraries, no assets.
  * ------------------------------------------------------------------ */
 
 const canvas = document.getElementById("gl");
@@ -114,6 +111,13 @@ const THEMES = [
   // magenta magnet. The dazzling one.
   { name: "PRISM",    fluid: [0.030, 0.030, 0.050], env1: [0.10, 0.05, 0.16],    env2: [0.55, 0.30, 0.75],
     rim: [1.00, 0.50, 0.90], spec: 1.7,  envK: 1.5, mag: [1.0, 0.35, 0.85], iri: 1 },
+  // SNOW and WATER are not metals — `kind` picks a dedicated shading model
+  // in the post shader (matte white with glinting sparkles / clear blue with
+  // depth absorption and glassy shimmer).
+  { name: "SNOW",     fluid: [0.90, 0.93, 1.00],    env1: [0.55, 0.60, 0.72],    env2: [0.95, 0.97, 1.00],
+    rim: [0.85, 0.90, 1.00], spec: 0.5,  envK: 0.5, mag: [0.75, 0.82, 1.00], iri: 0, kind: 1 },
+  { name: "WATER",    fluid: [0.35, 0.65, 0.85],    env1: [0.10, 0.20, 0.30],    env2: [0.55, 0.80, 0.95],
+    rim: [0.55, 0.85, 1.00], spec: 1.8,  envK: 1.2, mag: [0.30, 0.80, 1.00], iri: 0, kind: 2 },
 ];
 let themeIdx = 0;
 
@@ -156,8 +160,6 @@ function spawn() {
   }
   activeN = N;
   simTime = 0;
-  drops.length = 0;
-  dropTimer = 0.6;
 }
 
 /* ---------------- spatial hash ---------------- */
@@ -202,91 +204,6 @@ function magnetTarget(t) {
   magnet.ty = -0.62 + 0.14 * Math.sin(a * 1.31);
 }
 
-/* ---------------- snow + water ----------------
-   Both are overlay particles drawn in a third pass on top of the shaded
-   scene. Snow is pure decoration (falls, sways, wraps). Water drops are
-   physical: they fall into the dish, and on contact they punch the pool
-   open with a positional push — the solver turns that displacement into
-   velocity next frame, so the splash rings out through the liquid. */
-const SNOW_N = MOBILE ? 140 : 300;
-let snowOn = true, waterOn = true;
-let snowX, snowY, snowV, snowSw, snowPh, snowSz, snowA;
-function spawnSnow() {
-  snowX = new Float32Array(SNOW_N); snowY = new Float32Array(SNOW_N);
-  snowV = new Float32Array(SNOW_N); snowSw = new Float32Array(SNOW_N);
-  snowPh = new Float32Array(SNOW_N); snowSz = new Float32Array(SNOW_N);
-  snowA = new Float32Array(SNOW_N);
-  for (let i = 0; i < SNOW_N; i++) {
-    snowX[i] = (rng() * 2 - 1) * 2.2;
-    snowY[i] = (rng() * 2 - 1) * 1.3;
-    snowV[i] = 0.10 + rng() * 0.24;      // fall speed (world units/s)
-    snowSw[i] = 0.6 + rng() * 1.7;       // sway frequency
-    snowPh[i] = rng() * Math.PI * 2;
-    snowSz[i] = 0.008 + rng() * 0.013;   // world radius
-    snowA[i] = 0.35 + rng() * 0.50;
-  }
-}
-function stepSnow(t) {
-  if (!snowOn) return;
-  const halfW = viewHalfH * (cw / Math.max(1, ch)) + 0.06;
-  const top = viewHalfH + 0.06;
-  for (let i = 0; i < SNOW_N; i++) {
-    snowY[i] -= snowV[i] * DT;
-    snowX[i] += Math.sin(t * snowSw[i] + snowPh[i]) * 0.10 * DT;
-    if (snowX[i] > halfW) snowX[i] = -halfW; else if (snowX[i] < -halfW) snowX[i] = halfW;
-    if (snowY[i] < -top) { snowY[i] = top; snowX[i] = (rng() * 2 - 1) * halfW; }
-  }
-}
-
-const drops = [];
-let dropTimer = 0.6;
-const DROP_R = 0.11;                     // splash reach
-function stepDrops() {
-  if (waterOn) {
-    dropTimer -= DT;
-    if (dropTimer <= 0 && drops.length < 7) {
-      drops.push({
-        x: (rng() * 2 - 1) * 0.62, y: viewHalfH + 0.12,
-        vx: (rng() - 0.5) * 0.25, vy: -0.4 - rng() * 0.6,
-      });
-      dropTimer = 0.30 + rng() * 0.85;
-    }
-  }
-  if (!drops.length) return;
-  let gridReady = false;
-  for (let k = drops.length - 1; k >= 0; k--) {
-    const d = drops[k];
-    d.vy -= 2.6 * DT;
-    d.x += d.vx * DT; d.y += d.vy * DT;
-    if (d.y < -1.5 || Math.abs(d.x) > 2.5) { drops.splice(k, 1); continue; }
-    if (d.y > DISH) continue;            // still above the dish — no splash yet
-    if (!gridReady) { buildGrid(); gridReady = true; }
-    const cx = Math.min(GN - 1, Math.max(0, ((d.x - GMIN) / H) | 0));
-    const cy = Math.min(GN - 1, Math.max(0, ((d.y - GMIN) / H) | 0));
-    let hit = false;
-    for (let oy = -1; oy <= 1 && !hit; oy++) {
-      const ry = cy + oy; if (ry < 0 || ry >= GN) continue;
-      for (let ox = -1; ox <= 1; ox++) {
-        const rx = cx + ox; if (rx < 0 || rx >= GN) continue;
-        const c = ry * GN + rx;
-        for (let s = cellStart[c], e = cellStart[c + 1]; s < e; s++) {
-          const j = items[s];
-          const dx = px[j] - d.x, dy = py[j] - d.y;
-          const d2 = dx * dx + dy * dy;
-          if (d2 >= DROP_R * DROP_R) continue;
-          // splash: shove the neighbourhood radially out of the drop's way
-          const dd = Math.sqrt(d2) + 1e-6;
-          const push = (DROP_R - dd) * 0.55;
-          px[j] += (dx / dd) * push; py[j] += (dy / dd) * push;
-          hit = true;
-        }
-        if (hit) break;
-      }
-    }
-    if (hit) drops.splice(k, 1);
-  }
-}
-
 /* ---------------- physics step ----------------
    Clavet-style "particle-based viscoelastic fluid":
    forces -> advance -> pairwise viscosity + positional relaxation ->
@@ -296,7 +213,6 @@ function stepDrops() {
 
 function step(t) {
   magnetTarget(t);
-  stepSnow(t);
   const mk = interacting ? 0.35 : 0.06;           // magnet glide speed
   magnet.x += (magnet.tx - magnet.x) * mk;
   magnet.y += (magnet.ty - magnet.y) * mk;
@@ -426,7 +342,6 @@ function step(t) {
     }
   }
   simTime += DT;
-  stepDrops();   // last: splash acts on this frame's final positions
 }
 let simTime = 0;
 
@@ -479,7 +394,7 @@ const postProg = program(`#version 300 es
   uniform sampler2D uField;
   uniform vec2 uRes;         // canvas backing size
   uniform vec2 uFboRes;
-  uniform float uTime, uPixPerWorld, uWeight, uT, uW, uNormalK, uSpec, uEnvK, uIrid, uBg;
+  uniform float uTime, uPixPerWorld, uWeight, uT, uW, uNormalK, uSpec, uEnvK, uIrid, uBg, uKind;
   uniform vec3 uFluid, uEnv1, uEnv2, uRim, uMagCol;
   uniform vec2 uMagnet;
   out vec4 o;
@@ -586,6 +501,40 @@ const postProg = program(`#version 300 es
       fluid += vec3(1.0, 0.95, 1.0) * pow(gcell, 26.0) * inside * (0.5 + fres) * 1.2;
     }
 
+    // dedicated shading models for the non-metal materials
+    if (uKind > 0.5) {
+      float depth = clamp((f - uT) * 1.5, 0.0, 1.0);   // 0 at the surface, 1 deep
+      if (uKind < 1.5) {
+        // SNOW: matte white, wrapped diffuse, crevices shade cold blue,
+        // and the surface glints with slow-twinkling sparkles
+        float wrap = clamp(dot(n, L) * 0.6 + 0.5, 0.0, 1.0);
+        vec3 snowCol = mix(vec3(0.93, 0.95, 1.00), vec3(0.42, 0.52, 0.72), depth * 0.60);
+        fluid = snowCol * (0.22 + 0.90 * wrap)
+              + vec3(1.0) * spec * 0.22
+              + uRim * (fres * 0.22 + edge * 0.15);
+        float g = hash(floor(p * 230.0));
+        float twk = 0.5 + 0.5 * sin(uTime * 5.0 + g * 80.0);
+        fluid += vec3(1.0) * pow(g, 32.0) * inside * twk * 1.4;
+      } else {
+        // WATER: clear blue — the backdrop shows through the shallow parts,
+        // depth absorbs toward teal, glassy sharp specular, and slow shimmer
+        // ripples wobble the reflection
+        vec2 rip = vec2(sin(p.x * 33.0 + uTime * 1.6) + sin(p.y * 28.0 - uTime * 1.2),
+                        sin(p.y * 31.0 + uTime * 1.4) + sin(p.x * 26.0 + uTime * 1.0)) * 0.012;
+        vec3 nw = normalize(vec3(-grad * uNormalK + rip * 8.0, 1.0));
+        vec3 rw = reflect(vec3(0.0, 0.0, -1.0), nw);
+        vec3 envw = mix(uEnv1, uEnv2, clamp(rw.y * 0.5 + 0.5, 0.0, 1.0));
+        float specw = pow(max(dot(reflect(-L, nw), vec3(0.0, 0.0, 1.0)), 0.0), 180.0);
+        float fresw = pow(1.0 - clamp(nw.z, 0.0, 1.0), 2.5);
+        vec3 tint = mix(vec3(0.55, 0.80, 0.92), vec3(0.01, 0.10, 0.20), depth);
+        vec3 water = tint * (0.30 + 0.75 * max(dot(nw, L), 0.0))
+                   + envw * (0.15 + 0.85 * fresw) * uEnvK
+                   + vec3(1.0, 0.99, 0.96) * specw * uSpec * 1.5
+                   + uRim * (fresw * 0.30 + edge * 0.25);
+        fluid = mix(bg, water, 0.42 + 0.58 * depth);
+      }
+    }
+
     vec3 col = mix(bg, fluid, inside);
 
     // magnet glow
@@ -602,33 +551,6 @@ const postProg = program(`#version 300 es
     o = vec4(col, 1.0);
   }`);
 
-// overlay points: snowflakes + water drops, drawn after the shading pass
-const fxProg = program(`#version 300 es
-  uniform vec2 uView;
-  uniform float uPixPerWorld;
-  in vec2 aPos;
-  in float aSize;
-  in vec4 aCol;
-  out vec4 vC;
-  void main() {
-    gl_Position = vec4(aPos * uView, 0.0, 1.0);
-    gl_PointSize = clamp(aSize * uPixPerWorld * 2.0, 2.0, 96.0);
-    vC = aCol;
-  }`, `#version 300 es
-  precision highp float;
-  in vec4 vC;
-  out vec4 o;
-  void main() {
-    vec2 q = gl_PointCoord * 2.0 - 1.0;
-    float r2 = dot(q, q);
-    if (r2 > 1.0) discard;
-    float a = smoothstep(1.0, 0.10, r2);       // soft round flake
-    float core = smoothstep(0.42, 0.0, r2);    // hot centre for the drops
-    vec3 c = vC.rgb + core * 0.75;
-    float al = vC.a * a;
-    o = vec4(c * al, al);                      // premultiplied
-  }`);
-
 /* ---------------- GL objects ---------------- */
 const buf = gl.createBuffer();
 gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -639,22 +561,6 @@ const aPos = gl.getAttribLocation(blobProg, "aPos");
 gl.enableVertexAttribArray(aPos);
 gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 8, 0);
 const vaoPost = gl.createVertexArray();
-
-// overlay buffer: x, y, size(world radius), r, g, b, a — interleaved
-const MAXFX = SNOW_N + 21;                 // + 7 drops x 3 points (head + tail)
-const fxBuf = gl.createBuffer();
-const fxData = new Float32Array(MAXFX * 7);
-const vaoFx = gl.createVertexArray();
-gl.bindVertexArray(vaoFx);
-gl.bindBuffer(gl.ARRAY_BUFFER, fxBuf);
-gl.bufferData(gl.ARRAY_BUFFER, fxData.byteLength, gl.DYNAMIC_DRAW);
-gl.enableVertexAttribArray(gl.getAttribLocation(fxProg, "aPos"));
-gl.vertexAttribPointer(gl.getAttribLocation(fxProg, "aPos"), 2, gl.FLOAT, false, 28, 0);
-gl.enableVertexAttribArray(gl.getAttribLocation(fxProg, "aSize"));
-gl.vertexAttribPointer(gl.getAttribLocation(fxProg, "aSize"), 1, gl.FLOAT, false, 28, 8);
-gl.enableVertexAttribArray(gl.getAttribLocation(fxProg, "aCol"));
-gl.vertexAttribPointer(gl.getAttribLocation(fxProg, "aCol"), 4, gl.FLOAT, false, 28, 12);
-gl.bindVertexArray(null);
 
 let fieldTex, fieldFbo, fboW = 0, fboH = 0;
 function makeField(w, h) {
@@ -699,12 +605,8 @@ const uBlob = {
 };
 const uPost = {};
 for (const n of ["uField","uRes","uFboRes","uTime","uPixPerWorld","uWeight","uT","uW","uNormalK",
-                 "uSpec","uEnvK","uIrid","uBg","uFluid","uEnv1","uEnv2","uRim","uMagCol","uMagnet"])
+                 "uSpec","uEnvK","uIrid","uBg","uKind","uFluid","uEnv1","uEnv2","uRim","uMagCol","uMagnet"])
   uPost[n] = gl.getUniformLocation(postProg, n);
-const uFx = {
-  view: gl.getUniformLocation(fxProg, "uView"),
-  pix: gl.getUniformLocation(fxProg, "uPixPerWorld"),
-};
 
 function draw(t) {
   // self-heal: if the canvas box changed without a resize event (zoom, DPI
@@ -761,6 +663,7 @@ function draw(t) {
   gl.uniform1f(uPost.uEnvK, th.envK);
   gl.uniform1f(uPost.uIrid, th.iri || 0);
   gl.uniform1f(uPost.uBg, bgIdx);
+  gl.uniform1f(uPost.uKind, th.kind || 0);
   gl.uniform3fv(uPost.uFluid, th.fluid);
   gl.uniform3fv(uPost.uEnv1, th.env1);
   gl.uniform3fv(uPost.uEnv2, th.env2);
@@ -768,36 +671,6 @@ function draw(t) {
   gl.uniform3fv(uPost.uMagCol, th.mag);
   gl.uniform2f(uPost.uMagnet, magnet.x, magnet.y);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-  // pass 3: snow + water drops on top (premultiplied alpha overlay)
-  if (snowOn || drops.length) {
-    let m = 0;
-    if (snowOn) {
-      for (let i = 0; i < SNOW_N; i++) {
-        fxData[m++] = snowX[i]; fxData[m++] = snowY[i]; fxData[m++] = snowSz[i];
-        fxData[m++] = 1.0; fxData[m++] = 1.0; fxData[m++] = 1.0; fxData[m++] = snowA[i];
-      }
-    }
-    for (const d of drops) {
-      // head + two fading trail segments — reads as a falling streak
-      fxData[m++] = d.x; fxData[m++] = d.y; fxData[m++] = 0.017;
-      fxData[m++] = 0.62; fxData[m++] = 0.88; fxData[m++] = 1.0; fxData[m++] = 0.95;
-      fxData[m++] = d.x - d.vx * 0.06; fxData[m++] = d.y - d.vy * 0.06; fxData[m++] = 0.012;
-      fxData[m++] = 0.55; fxData[m++] = 0.82; fxData[m++] = 1.0; fxData[m++] = 0.40;
-      fxData[m++] = d.x - d.vx * 0.12; fxData[m++] = d.y - d.vy * 0.12; fxData[m++] = 0.009;
-      fxData[m++] = 0.50; fxData[m++] = 0.78; fxData[m++] = 1.0; fxData[m++] = 0.18;
-    }
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.useProgram(fxProg);
-    gl.bindVertexArray(vaoFx);
-    gl.bindBuffer(gl.ARRAY_BUFFER, fxBuf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, fxData.subarray(0, m));
-    gl.uniform2f(uFx.view, 1 / (viewHalfH * aspect), 1 / viewHalfH);
-    gl.uniform1f(uFx.pix, pixPerWorld);
-    gl.drawArrays(gl.POINTS, 0, m / 7);
-    gl.disable(gl.BLEND);
-  }
 }
 
 /* ---------------- input ---------------- */
@@ -848,14 +721,6 @@ document.getElementById("bGrav").addEventListener("click", ev => {
   gravityOn = !gravityOn;
   ev.target.classList.toggle("on", gravityOn);
 });
-document.getElementById("bSnow").addEventListener("click", ev => {
-  snowOn = !snowOn;
-  ev.target.classList.toggle("on", snowOn);
-});
-document.getElementById("bWater").addEventListener("click", ev => {
-  waterOn = !waterOn;
-  ev.target.classList.toggle("on", waterOn);
-});
 // background looks: VOID, STARS, AURORA, GRID
 const BGS = ["VOID", "STARS", "AURORA", "GRID"];
 let bgIdx = 0;
@@ -903,8 +768,6 @@ if (params.has("magy")) magnet.ty = magnet.y = parseFloat(params.get("magy"));
 const magOff = params.get("mag") === "0";
 const magParked = params.has("magx") || params.has("magy");
 if (params.get("grav") === "0") gravityOn = false;
-if (params.get("snow") === "0") { snowOn = false; document.getElementById("bSnow").classList.remove("on"); }
-if (params.get("water") === "0") { waterOn = false; document.getElementById("bWater").classList.remove("on"); }
 const themeParam = parseInt(params.get("theme") || "", 10);
 if (themeParam >= 0 && themeParam < THEMES.length) themeIdx = themeParam;
 const bgParam = parseInt(params.get("bg") || "", 10);
@@ -913,12 +776,10 @@ syncBgBtn();
 document.getElementById("bGrav").classList.toggle("on", gravityOn);
 
 spawn();
-spawnSnow();
 resize();
 
 window.__ferro = { ready: false, steps: 0, n: N, active: () => activeN, fps: 0, stats: null,
   magnet: () => ({ x: magnet.x, y: magnet.y }),
-  drops: () => drops.length,
   view: () => ({ viewHalfH, cw, ch, dpr }),
   // centroid of the liquid within 0.45 of the magnet — where the fluid
   // actually reacts, vs where the cursor/dot is
