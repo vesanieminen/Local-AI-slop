@@ -201,9 +201,8 @@ function step(t) {
   const mk = interacting ? 0.35 : 0.06;           // magnet glide speed
   magnet.x += (magnet.tx - magnet.x) * mk;
   magnet.y += (magnet.ty - magnet.y) * mk;
-  // keep the magnet inside the dish
-  const ml = Math.hypot(magnet.x, magnet.y);
-  if (ml > DISH * 0.92) { magnet.x *= DISH * 0.92 / ml; magnet.y *= DISH * 0.92 / ml; }
+  // no clamp: the pointer owns the magnet exactly where the cursor is —
+  // the attraction radius (1.4) already bounds how far the liquid can reach
 
   const H2 = H * H;
 
@@ -554,11 +553,9 @@ function toWorld(ev) {
   return [(ev.clientX - r.left - r.width / 2) / s, (r.height / 2 - (ev.clientY - r.top)) / s];
 }
 // the magnet snaps exactly onto the pointer — the glowing dot sits right
-// under the cursor, never trailing it (no lerp while pointer-controlled)
+// under the cursor, never trailing it and never clamped inside the dish
 function magnetToPointer(ev) {
-  let [wx, wy] = toWorld(ev);
-  const ml = Math.hypot(wx, wy);
-  if (ml > DISH * 0.92) { wx *= DISH * 0.92 / ml; wy *= DISH * 0.92 / ml; }
+  const [wx, wy] = toWorld(ev);
   magnet.tx = magnet.x = wx;
   magnet.ty = magnet.y = wy;
   lastInteract = simTime;
@@ -571,12 +568,13 @@ canvas.addEventListener("pointerdown", ev => {
   hint.classList.add("gone");
   ev.preventDefault();
 });
-canvas.addEventListener("pointermove", ev => {
-  // mouse hover steers the magnet with no button held; touch steers while dragging
+window.addEventListener("pointermove", ev => {
+  // mouse hover steers the magnet with no button held — anywhere on the
+  // page, including over the UI buttons; touch steers while dragging
   const hoverCapable = ev.pointerType === "mouse" || ev.pointerType === "pen";
   if (!interacting && !hoverCapable) return;
   magnetToPointer(ev);
-  ev.preventDefault();
+  if (!hoverCapable) ev.preventDefault();
 });
 canvas.addEventListener("pointerover", ev => {
   if (ev.pointerType !== "mouse" && ev.pointerType !== "pen") return;
@@ -588,8 +586,8 @@ canvas.addEventListener("pointerout", ev => {
   hovering = false;
 });
 const endPointer = ev => { interacting = false; lastInteract = simTime; };
-canvas.addEventListener("pointerup", endPointer);
-canvas.addEventListener("pointercancel", endPointer);
+window.addEventListener("pointerup", endPointer);
+window.addEventListener("pointercancel", endPointer);
 
 document.getElementById("bGrav").addEventListener("click", ev => {
   gravityOn = !gravityOn;
