@@ -368,9 +368,12 @@ const blobProg = program(`#version 300 es
 
 const postProg = program(`#version 300 es
   void main() {
-    // fullscreen triangle from gl_VertexID — no attributes needed
-    vec2 p = vec2(float((gl_VertexID & 1) << 2), float(gl_VertexID & 2));
-    gl_Position = vec4(p - 1.0, 0.0, 1.0);
+    // fullscreen triangle from gl_VertexID — no attributes needed.
+    // ids 0,1,2 -> clip (-1,-1), (3,-1), (-1,3); NOTE the *2 before -1:
+    // without it the third vertex lands at (-1,1) and the whole top-right
+    // triangle of the canvas is never drawn (it stays opaque black).
+    vec2 uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
   }`, `#version 300 es
   precision highp float;
   uniform sampler2D uField;
@@ -484,6 +487,9 @@ function resize() {
   makeField(Math.max(2, Math.round(w * fboScale)), Math.max(2, Math.round(h * fboScale)));
 }
 addEventListener("resize", resize);
+// also watch the canvas box itself — catches size changes that don't fire a
+// window resize (browser zoom on some platforms, DPI shifts, layout changes)
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(resize).observe(canvas);
 
 /* ---------------- draw ---------------- */
 const uBlob = {
@@ -497,6 +503,11 @@ for (const n of ["uField","uRes","uFboRes","uTime","uPixPerWorld","uWeight","uT"
   uPost[n] = gl.getUniformLocation(postProg, n);
 
 function draw(t) {
+  // self-heal: if the canvas box changed without a resize event (zoom, DPI
+  // change, layout shift), re-sync the backing store before drawing
+  const wantW = Math.max(2, Math.round(canvas.clientWidth * dpr));
+  const wantH = Math.max(2, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== wantW || canvas.height !== wantH) resize();
   const aspect = cw / ch;
   const pixPerWorld = ch / (2 * viewHalfH);
 
@@ -523,6 +534,10 @@ function draw(t) {
   // pass 2: shade
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, cw, ch);
+  // clear first: any pixel the fullscreen pass somehow misses shows a clean
+  // known black instead of stale content from an earlier frame
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
   gl.disable(gl.BLEND);
   gl.useProgram(postProg);
   gl.bindVertexArray(vaoPost);
