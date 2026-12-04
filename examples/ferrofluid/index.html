@@ -69,8 +69,8 @@
  *  spatial hash), pulled by a magnet you steer. Rendered as additive
  *  Gaussian metaballs into a half-float buffer, then shaded per pixel:
  *  field gradient -> normal -> fake environment + specular = liquid
- *  metal. Six materials — mercury, obsidian, gold, the iridescent
- *  oil-slick PRISM, matte snow and clear water — over four
+ *  metal. Six materials — mercury, obsidian, gold, the emissive
+ *  single-hue NEON, matte snow and clear water — over four
  *  switchable backdrops. One HTML file, no libraries, no assets.
  * ------------------------------------------------------------------ */
 
@@ -101,24 +101,23 @@ let viewHalfH = VIEW;
 /* ---------------- themes ---------------- */
 const THEMES = [
   { name: "MERCURY",  fluid: [0.16, 0.17, 0.19],    env1: [0.05, 0.06, 0.09],    env2: [0.42, 0.47, 0.58],
-    rim: [0.55, 0.62, 0.75], spec: 1.5,  envK: 1.5, mag: [0.65, 0.80, 1.0], iri: 0 },
+    rim: [0.55, 0.62, 0.75], spec: 1.5,  envK: 1.5, mag: [0.65, 0.80, 1.0] },
   { name: "OBSIDIAN", fluid: [0.012, 0.014, 0.020], env1: [0.020, 0.030, 0.055], env2: [0.14, 0.20, 0.32],
-    rim: [0.22, 0.34, 0.58], spec: 1.15, envK: 0.9, mag: [0.45, 0.65, 1.0], iri: 0 },
+    rim: [0.22, 0.34, 0.58], spec: 1.15, envK: 0.9, mag: [0.45, 0.65, 1.0] },
   { name: "GOLD",     fluid: [0.16, 0.10, 0.02],    env1: [0.05, 0.03, 0.01],    env2: [0.55, 0.36, 0.10],
-    rim: [0.75, 0.50, 0.18], spec: 1.35, envK: 1.4, mag: [1.0, 0.75, 0.40], iri: 0 },
-  // PRISM: a colored-light material — oil-slick iridescence on the surface
-  // (rainbow cosine palette swept by normal, fresnel, depth and time, plus
-  // glitter) AND light that spills off the pool: a wide field-spiral glow
-  // casts rainbow light onto the dish, rim and backdrop. The dazzling one.
-  { name: "PRISM",    fluid: [0.030, 0.030, 0.050], env1: [0.10, 0.05, 0.16],    env2: [0.55, 0.30, 0.75],
-    rim: [1.00, 0.50, 0.90], spec: 1.7,  envK: 1.5, mag: [1.0, 0.35, 0.85], iri: 1 },
+    rim: [0.75, 0.50, 0.18], spec: 1.35, envK: 1.4, mag: [1.0, 0.75, 0.40] },
+  // NEON: a single-hue luminous gel — one saturated color, and brightness
+  // (never hue) does the talking. `emit` also switches on the light-cast
+  // pass: the pool floods the dish, rim and backdrop with its own color.
+  { name: "NEON",     fluid: [0.055, 0.010, 0.080], env1: [0.10, 0.02, 0.14],    env2: [0.50, 0.10, 0.42],
+    rim: [1.00, 0.16, 0.55], spec: 1.4,  envK: 1.0, mag: [1.0, 0.22, 0.60], emit: 1, kind: 3 },
   // SNOW and WATER are not metals — `kind` picks a dedicated shading model
   // in the post shader (matte white with glinting sparkles / clear blue with
   // depth absorption and glassy shimmer).
   { name: "SNOW",     fluid: [0.90, 0.93, 1.00],    env1: [0.55, 0.60, 0.72],    env2: [0.95, 0.97, 1.00],
-    rim: [0.85, 0.90, 1.00], spec: 0.5,  envK: 0.5, mag: [0.75, 0.82, 1.00], iri: 0, kind: 1 },
+    rim: [0.85, 0.90, 1.00], spec: 0.5,  envK: 0.5, mag: [0.75, 0.82, 1.00], kind: 1 },
   { name: "WATER",    fluid: [0.35, 0.65, 0.85],    env1: [0.10, 0.20, 0.30],    env2: [0.55, 0.80, 0.95],
-    rim: [0.55, 0.85, 1.00], spec: 1.8,  envK: 1.2, mag: [0.30, 0.80, 1.00], iri: 0, kind: 2 },
+    rim: [0.55, 0.85, 1.00], spec: 1.8,  envK: 1.2, mag: [0.30, 0.80, 1.00], kind: 2 },
 ];
 let themeIdx = 0;
 
@@ -395,7 +394,7 @@ const postProg = program(`#version 300 es
   uniform sampler2D uField;
   uniform vec2 uRes;         // canvas backing size
   uniform vec2 uFboRes;
-  uniform float uTime, uPixPerWorld, uWeight, uT, uW, uNormalK, uSpec, uEnvK, uIrid, uBg, uKind;
+  uniform float uTime, uPixPerWorld, uWeight, uT, uW, uNormalK, uSpec, uEnvK, uEmit, uBg, uKind;
   uniform vec3 uFluid, uEnv1, uEnv2, uRim, uMagCol;
   uniform vec2 uMagnet;
   out vec4 o;
@@ -465,7 +464,7 @@ const postProg = program(`#version 300 es
       vec3 lineCol = mix(vec3(0.0, 0.85, 1.0), vec3(1.0, 0.20, 0.75), 0.5 + 0.5 * sin(p.x * 0.6 + uTime * 0.25));
       bg += lineCol * line * (0.16 + 0.06 * sin(uTime * 2.0)) * smoothstep(1.6, 0.4, rr);
     }
-    bg += uIrid * 0.05 * pal(uTime * 0.05 + p.x * 0.30 + p.y * 0.18) * smoothstep(1.5, 0.3, rr);  // PRISM wash
+    bg += uEmit * 0.05 * uRim * smoothstep(1.5, 0.3, rr);  // NEON wash — one hue, not a rainbow
 
     // dish rim
     float ring = exp(-abs(length(p) - ${DISH.toFixed(2)}) * 55.0) * 0.35
@@ -488,20 +487,6 @@ const postProg = program(`#version 300 es
     float edge = inside * (1.0 - inside) * 4.0;
     fluid += uRim * edge * 0.10;
 
-    // PRISM: oil-slick iridescence — a rainbow palette swept by surface
-    // normal, fresnel, field depth and time; rainbow specular on top of
-    // the white one, plus a glitter twinkle that crawls over the pool
-    if (uIrid > 0.001) {
-      float t1 = n.x * 1.15 + n.y * 1.15 + fres * 1.7 + f * 0.30
-               + length(p) * 0.35 + uTime * 0.16;
-      vec3 irid  = pal(t1);
-      vec3 irid2 = pal(t1 * 0.53 + 0.31);
-      fluid = fluid * 0.28 + (irid * 0.80 + irid2 * 0.50) * (0.42 + 1.10 * fres) * 1.20;
-      fluid += irid * spec * 1.7;
-      float gcell = hash(floor(p * 110.0) + floor(uTime * 9.0));
-      fluid += vec3(1.0, 0.95, 1.0) * pow(gcell, 26.0) * inside * (0.5 + fres) * 1.2;
-    }
-
     // dedicated shading models for the non-metal materials
     if (uKind > 0.5) {
       float depth = clamp((f - uT) * 1.5, 0.0, 1.0);   // 0 at the surface, 1 deep
@@ -516,7 +501,7 @@ const postProg = program(`#version 300 es
         float g = hash(floor(p * 230.0));
         float twk = 0.5 + 0.5 * sin(uTime * 5.0 + g * 80.0);
         fluid += vec3(1.0) * pow(g, 32.0) * inside * twk * 1.4;
-      } else {
+      } else if (uKind < 2.5) {
         // WATER: clear blue — the backdrop shows through the shallow parts,
         // depth absorbs toward teal, glassy sharp specular, and slow shimmer
         // ripples wobble the reflection
@@ -533,6 +518,17 @@ const postProg = program(`#version 300 es
                    + vec3(1.0, 0.99, 0.96) * specw * uSpec * 1.5
                    + uRim * (fresw * 0.30 + edge * 0.25);
         fluid = mix(bg, water, 0.42 + 0.58 * depth);
+      } else {
+        // NEON: a single-hue luminous gel — one saturated color the whole
+        // way across, and brightness (never hue) does the talking: an
+        // emissive body, hotter fresnel edges, hue-tinted glints and a slow
+        // breathing pulse
+        float pulse = 0.88 + 0.12 * sin(uTime * 2.4);
+        fluid = uFluid
+              + uRim * (0.30 + 1.05 * fres) * pulse
+              + uRim * diff * 0.45
+              + mix(uRim, vec3(1.0), 0.30) * spec * 0.9
+              + uRim * edge * 0.55;
       }
     }
 
@@ -544,11 +540,11 @@ const postProg = program(`#version 300 es
     float glow = exp(-md * md * 14.0) * 0.30 + exp(-md * md * 160.0) * 0.85;
     col += uMagCol * glow * pulse * (0.35 + 0.65 * inside);
 
-    // PRISM emits light: the pool casts colored light onto the dish, rim and
-    // backdrop. Wide golden-angle spiral taps into the field texture
+    // NEON emits light: the pool floods the dish, rim and backdrop with its
+    // one hue. Wide golden-angle spiral taps into the field texture
     // approximate light spreading out from every blob — brightest beside the
     // liquid, fading with distance, and it follows the fluid as it moves.
-    if (uIrid > 0.001) {
+    if (uEmit > 0.001) {
       float spread = 0.0;
       for (int i = 0; i < 10; i++) {
         float a = float(i) * 2.39996;                        // golden angle
@@ -559,7 +555,7 @@ const postProg = program(`#version 300 es
       spread /= 10.0;
       float sf = spread / uWeight;
       float lit = smoothstep(0.003, uT * 0.55, sf);
-      vec3 lightCol = pal(sf * 2.5 + uTime * 0.12 + length(p) * 0.22);
+      vec3 lightCol = uRim * (0.90 + 0.10 * sin(uTime * 2.4));  // one hue, breathing
       col += lightCol * lit * 0.60;
       col += lightCol * lit * lit * 0.35;   // hot core hugging the liquid
     }
@@ -626,7 +622,7 @@ const uBlob = {
 };
 const uPost = {};
 for (const n of ["uField","uRes","uFboRes","uTime","uPixPerWorld","uWeight","uT","uW","uNormalK",
-                 "uSpec","uEnvK","uIrid","uBg","uKind","uFluid","uEnv1","uEnv2","uRim","uMagCol","uMagnet"])
+                 "uSpec","uEnvK","uEmit","uBg","uKind","uFluid","uEnv1","uEnv2","uRim","uMagCol","uMagnet"])
   uPost[n] = gl.getUniformLocation(postProg, n);
 
 function draw(t) {
@@ -682,7 +678,7 @@ function draw(t) {
   const th = THEMES[themeIdx];
   gl.uniform1f(uPost.uSpec, th.spec);
   gl.uniform1f(uPost.uEnvK, th.envK);
-  gl.uniform1f(uPost.uIrid, th.iri || 0);
+  gl.uniform1f(uPost.uEmit, th.emit || 0);
   gl.uniform1f(uPost.uBg, bgIdx);
   gl.uniform1f(uPost.uKind, th.kind || 0);
   gl.uniform3fv(uPost.uFluid, th.fluid);
