@@ -92,6 +92,8 @@ const RB       = 0.052;       // metaball blob world radius
 const FIELD_T  = 0.85;        // surface threshold
 const FIELD_W  = 0.22;
 const WEIGHT   = floatOK ? 1.0 : 0.1;    // 8-bit fallback accumulates fainter
+// portrait screens zoom out so the whole dish still fits horizontally
+let viewHalfH = VIEW;
 
 /* ---------------- themes ---------------- */
 const THEMES = [
@@ -179,10 +181,12 @@ function magnetTarget(t) {
   if (magOff || magParked) return;
   if (interacting) return;
   if (t - lastInteract < 3.5) return;             // hold still briefly
-  // idle attract mode: a slow lissajous dip in and out of the pool
+  // idle attract mode: a small stir near the bottom-centre of the dish —
+  // the magnet stays at/below the pool surface so it ripples and mounds
+  // from inside the liquid instead of dragging the whole pool around
   const a = t * 0.24;
-  magnet.tx = 0.55 * Math.cos(a);
-  magnet.ty = -0.16 + 0.42 * Math.sin(a * 1.31);
+  magnet.tx = 0.28 * Math.cos(a);
+  magnet.ty = -0.62 + 0.14 * Math.sin(a * 1.31);
 }
 
 /* ---------------- physics step ----------------
@@ -206,13 +210,14 @@ function step(t) {
   // 1) external forces into velocity
   for (let i = 0; i < activeN; i++) {
     let ax = 0, ay = gravityOn ? -GRAV : 0;
-    // magnet attraction: short-range inverse-square, capped — grabs the
-    // liquid into spikes up close but doesn't sling it across the dish
+    // magnet attraction: short-range inverse-square — grabs the liquid into
+    // spikes up close, but its reach (~0.5) is shorter than the dish, so a
+    // distant magnet can't hold the whole pool suspended in mid-air
     if (!magOff) {
       const dx = magnet.x - px[i], dy = magnet.y - py[i];
       const d = Math.hypot(dx, dy);
       if (d < 1.4) {
-        const a = Math.min(14, 0.9 / (d * d + 0.05));
+        const a = Math.min(14, 0.55 / (d * d + 0.055));
         ax += a * dx / (d + 1e-6); ay += a * dy / (d + 1e-6);
       }
     }
@@ -470,6 +475,9 @@ function resize() {
   const h = Math.max(2, Math.round(canvas.clientHeight * dpr));
   if (w === cw && h === ch) return;
   cw = canvas.width = w; ch = canvas.height = h;
+  // keep the whole dish visible: on portrait screens zoom out until the
+  // dish width fits (half-width = viewHalfH * aspect >= 1.06)
+  viewHalfH = Math.max(VIEW, 1.06 / (w / h));
   makeField(Math.max(2, Math.round(w * fboScale)), Math.max(2, Math.round(h * fboScale)));
 }
 addEventListener("resize", resize);
@@ -487,7 +495,7 @@ for (const n of ["uField","uRes","uFboRes","uTime","uPixPerWorld","uWeight","uT"
 
 function draw(t) {
   const aspect = cw / ch;
-  const pixPerWorld = ch / (2 * VIEW);
+  const pixPerWorld = ch / (2 * viewHalfH);
 
   // upload particle positions (only active ones)
   const pts = new Float32Array(activeN * 2);
@@ -504,7 +512,7 @@ function draw(t) {
   gl.blendFunc(gl.ONE, gl.ONE);
   gl.useProgram(blobProg);
   gl.bindVertexArray(vaoBlob);
-  gl.uniform2f(uBlob.view, 1 / (VIEW * aspect), 1 / VIEW);
+  gl.uniform2f(uBlob.view, 1 / (viewHalfH * aspect), 1 / viewHalfH);
   gl.uniform1f(uBlob.pt, RB * 2 * pixPerWorld * fboScale);
   gl.uniform1f(uBlob.w, WEIGHT);
   gl.drawArrays(gl.POINTS, 0, activeN);
@@ -542,7 +550,7 @@ function draw(t) {
 const hint = document.getElementById("hint");
 function toWorld(ev) {
   const r = canvas.getBoundingClientRect();
-  const s = Math.min(r.width, r.height) * 0.5 / VIEW;
+  const s = r.height * 0.5 / viewHalfH;   // exactly the render scale
   return [(ev.clientX - r.left - r.width / 2) / s, (r.height / 2 - (ev.clientY - r.top)) / s];
 }
 canvas.addEventListener("pointerdown", ev => {
@@ -656,14 +664,15 @@ function probePixels() {
     }
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  const pixPerWorldFbo = fboH / (2 * VIEW);
+  const pixPerWorldFbo = fboH / (2 * viewHalfH);
   const cxw = sum ? (sx / sum - fboW / 2) / pixPerWorldFbo : 0;
   const cyw = sum ? (sy / sum - fboH / 2) / pixPerWorldFbo : 0; // readPixels row 0 = bottom
-  let vavg = 0, hot = 0;
+  let vavg = 0, hot = 0, lifted = 0;
   for (let i = 0; i < activeN; i++) {
     const v = Math.hypot(vx[i], vy[i]);
     vavg += v;
     if (py[i] > 0.3) hot++;
+    if (py[i] > -0.2) lifted++;
   }
   window.__ferro.stats = {
     mass: +sum.toFixed(1),
@@ -671,6 +680,7 @@ function probePixels() {
     surfacePx: surface,
     vavg: +(vavg / activeN).toFixed(3),
     highFrac: +(hot / activeN).toFixed(3),
+    liftedFrac: +(lifted / activeN).toFixed(3),
   };
 }
 
