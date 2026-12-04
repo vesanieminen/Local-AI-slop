@@ -55,6 +55,7 @@
   <div class="btns">
     <button id="bSnow" class="on">SNOW</button>
     <button id="bWater" class="on">WATER</button>
+    <button id="bBg">VOID</button>
     <button id="bGrav" class="on">GRAVITY</button>
     <button id="bTheme">THEME</button>
     <button id="bReset">RESET</button>
@@ -71,8 +72,9 @@
  *  Gaussian metaballs into a half-float buffer, then shaded per pixel:
  *  field gradient -> normal -> fake environment + specular = liquid
  *  metal. Snow drifts over the scene, water drops fall in and splash
- *  the pool, and the PRISM theme turns the fluid into iridescent
- *  oil-slick rainbow. One HTML file, no libraries, no assets.
+ *  the pool, the PRISM theme turns the fluid into iridescent
+ *  oil-slick rainbow, and the backdrop cycles void/stars/aurora/grid.
+ *  One HTML file, no libraries, no assets.
  * ------------------------------------------------------------------ */
 
 const canvas = document.getElementById("gl");
@@ -101,10 +103,10 @@ let viewHalfH = VIEW;
 
 /* ---------------- themes ---------------- */
 const THEMES = [
-  { name: "OBSIDIAN", fluid: [0.012, 0.014, 0.020], env1: [0.020, 0.030, 0.055], env2: [0.14, 0.20, 0.32],
-    rim: [0.22, 0.34, 0.58], spec: 1.15, envK: 0.9, mag: [0.45, 0.65, 1.0], iri: 0 },
   { name: "MERCURY",  fluid: [0.16, 0.17, 0.19],    env1: [0.05, 0.06, 0.09],    env2: [0.42, 0.47, 0.58],
     rim: [0.55, 0.62, 0.75], spec: 1.5,  envK: 1.5, mag: [0.65, 0.80, 1.0], iri: 0 },
+  { name: "OBSIDIAN", fluid: [0.012, 0.014, 0.020], env1: [0.020, 0.030, 0.055], env2: [0.14, 0.20, 0.32],
+    rim: [0.22, 0.34, 0.58], spec: 1.15, envK: 0.9, mag: [0.45, 0.65, 1.0], iri: 0 },
   { name: "GOLD",     fluid: [0.16, 0.10, 0.02],    env1: [0.05, 0.03, 0.01],    env2: [0.55, 0.36, 0.10],
     rim: [0.75, 0.50, 0.18], spec: 1.35, envK: 1.4, mag: [1.0, 0.75, 0.40], iri: 0 },
   // PRISM: oil-slick iridescence — a rainbow cosine palette swept by surface
@@ -477,7 +479,7 @@ const postProg = program(`#version 300 es
   uniform sampler2D uField;
   uniform vec2 uRes;         // canvas backing size
   uniform vec2 uFboRes;
-  uniform float uTime, uPixPerWorld, uWeight, uT, uW, uNormalK, uSpec, uEnvK, uIrid;
+  uniform float uTime, uPixPerWorld, uWeight, uT, uW, uNormalK, uSpec, uEnvK, uIrid, uBg;
   uniform vec3 uFluid, uEnv1, uEnv2, uRim, uMagCol;
   uniform vec2 uMagnet;
   out vec4 o;
@@ -503,11 +505,51 @@ const postProg = program(`#version 300 es
     float inside = smoothstep(uT - uW, uT + uW, f);
     vec3 n = normalize(vec3(-grad * uNormalK, 1.0));
 
-    // background: deep radial gradient
+    // background — four looks, cycled with the BG button (dish rim draws on
+    // top of all of them)
     float rr = length(p) / 1.6;
-    vec3 bg = mix(vec3(0.045, 0.055, 0.085), vec3(0.008, 0.010, 0.018), clamp(rr * rr * 1.6, 0.0, 1.0));
-    bg += vec3(0.02, 0.03, 0.05) * pow(max(0.0, 1.0 - abs(p.y + 0.9) * 0.8), 3.0);  // floor bounce light
-    bg += uIrid * 0.05 * pal(uTime * 0.05 + p.x * 0.30 + p.y * 0.18) * smoothstep(1.5, 0.3, rr);  // aurora wash
+    vec3 bg;
+    if (uBg < 0.5) {
+      // VOID: deep radial gradient + floor bounce
+      bg = mix(vec3(0.045, 0.055, 0.085), vec3(0.008, 0.010, 0.018), clamp(rr * rr * 1.6, 0.0, 1.0));
+      bg += vec3(0.02, 0.03, 0.05) * pow(max(0.0, 1.0 - abs(p.y + 0.9) * 0.8), 3.0);
+    } else if (uBg < 1.5) {
+      // STARS: twinkling starfield over a faint nebula wash
+      bg = mix(vec3(0.014, 0.016, 0.034), vec3(0.002, 0.003, 0.009), clamp(rr * rr * 1.6, 0.0, 1.0));
+      bg += 0.035 * pal(uTime * 0.03 + p.x * 0.18 + p.y * 0.12) * smoothstep(1.3, 0.2, rr);
+      vec2 sc = p * 22.0;
+      vec2 ci = floor(sc);
+      float h = hash(ci);
+      vec2 offs = vec2(hash(ci + 1.31), hash(ci + 2.71));
+      float sd = length(fract(sc) - offs);
+      float tw = 0.55 + 0.45 * sin(uTime * (1.0 + h * 5.0) + h * 40.0);
+      bg += vec3(0.75, 0.82, 1.0) * smoothstep(0.10, 0.0, sd) * tw * smoothstep(0.90, 1.0, h);
+      bg += vec3(0.02, 0.03, 0.05) * pow(max(0.0, 1.0 - abs(p.y + 0.9) * 0.8), 3.0);
+    } else if (uBg < 2.5) {
+      // AURORA: slow colour ribbons drifting over a night sky
+      bg = mix(vec3(0.012, 0.016, 0.028), vec3(0.002, 0.004, 0.010), clamp(rr * rr * 1.6, 0.0, 1.0));
+      float w1 = p.y - 0.30 - 0.22 * sin(p.x * 1.4 + uTime * 0.30) - 0.10 * sin(p.x * 3.1 - uTime * 0.17);
+      float w2 = p.y - 0.05 - 0.18 * sin(p.x * 1.1 - uTime * 0.22 + 2.0) - 0.09 * sin(p.x * 2.6 + uTime * 0.13);
+      float w3 = p.y + 0.35 - 0.15 * sin(p.x * 1.7 + uTime * 0.26 + 4.0);
+      bg += pal(uTime * 0.05 + 0.15) * exp(-abs(w1) * 5.0) * 0.30;
+      bg += pal(uTime * 0.05 + 0.45) * exp(-abs(w2) * 6.0) * 0.22;
+      bg += pal(uTime * 0.05 + 0.70) * exp(-abs(w3) * 7.0) * 0.16;
+      vec2 sc = p * 26.0;
+      vec2 ci = floor(sc);
+      float h = hash(ci);
+      bg += vec3(0.70, 0.75, 0.90) * smoothstep(0.07, 0.0, length(fract(sc) - vec2(hash(ci + 1.7), hash(ci + 3.1))))
+          * smoothstep(0.93, 1.0, h) * (0.5 + 0.5 * sin(uTime * 3.0 + h * 50.0));
+    } else {
+      // GRID: retro synthwave floor scrolling under the dish
+      bg = mix(vec3(0.035, 0.012, 0.065), vec3(0.006, 0.002, 0.014), clamp(rr * rr * 1.4, 0.0, 1.0));
+      bg += vec3(1.0, 0.25, 0.55) * exp(-abs(p.y + 0.55) * 2.2) * 0.10;   // horizon glow
+      vec2 gp = p * 3.0 + vec2(0.0, uTime * 0.25);
+      vec2 fd = min(fract(gp), 1.0 - fract(gp));
+      float line = 1.0 - smoothstep(0.0, 0.035, min(fd.x, fd.y));
+      vec3 lineCol = mix(vec3(0.0, 0.85, 1.0), vec3(1.0, 0.20, 0.75), 0.5 + 0.5 * sin(p.x * 0.6 + uTime * 0.25));
+      bg += lineCol * line * (0.16 + 0.06 * sin(uTime * 2.0)) * smoothstep(1.6, 0.4, rr);
+    }
+    bg += uIrid * 0.05 * pal(uTime * 0.05 + p.x * 0.30 + p.y * 0.18) * smoothstep(1.5, 0.3, rr);  // PRISM wash
 
     // dish rim
     float ring = exp(-abs(length(p) - ${DISH.toFixed(2)}) * 55.0) * 0.35
@@ -657,7 +699,7 @@ const uBlob = {
 };
 const uPost = {};
 for (const n of ["uField","uRes","uFboRes","uTime","uPixPerWorld","uWeight","uT","uW","uNormalK",
-                 "uSpec","uEnvK","uIrid","uFluid","uEnv1","uEnv2","uRim","uMagCol","uMagnet"])
+                 "uSpec","uEnvK","uIrid","uBg","uFluid","uEnv1","uEnv2","uRim","uMagCol","uMagnet"])
   uPost[n] = gl.getUniformLocation(postProg, n);
 const uFx = {
   view: gl.getUniformLocation(fxProg, "uView"),
@@ -718,6 +760,7 @@ function draw(t) {
   gl.uniform1f(uPost.uSpec, th.spec);
   gl.uniform1f(uPost.uEnvK, th.envK);
   gl.uniform1f(uPost.uIrid, th.iri || 0);
+  gl.uniform1f(uPost.uBg, bgIdx);
   gl.uniform3fv(uPost.uFluid, th.fluid);
   gl.uniform3fv(uPost.uEnv1, th.env1);
   gl.uniform3fv(uPost.uEnv2, th.env2);
@@ -813,6 +856,16 @@ document.getElementById("bWater").addEventListener("click", ev => {
   waterOn = !waterOn;
   ev.target.classList.toggle("on", waterOn);
 });
+// background looks: VOID, STARS, AURORA, GRID
+const BGS = ["VOID", "STARS", "AURORA", "GRID"];
+let bgIdx = 0;
+const bBg = document.getElementById("bBg");
+const syncBgBtn = () => { bBg.textContent = BGS[bgIdx]; };
+bBg.addEventListener("click", () => {
+  bgIdx = (bgIdx + 1) % BGS.length;
+  syncBgBtn();
+});
+syncBgBtn();
 const bTheme = document.getElementById("bTheme");
 const syncThemeBtn = () => { bTheme.textContent = THEMES[themeIdx].name; };
 bTheme.addEventListener("click", () => {
@@ -854,6 +907,9 @@ if (params.get("snow") === "0") { snowOn = false; document.getElementById("bSnow
 if (params.get("water") === "0") { waterOn = false; document.getElementById("bWater").classList.remove("on"); }
 const themeParam = parseInt(params.get("theme") || "", 10);
 if (themeParam >= 0 && themeParam < THEMES.length) themeIdx = themeParam;
+const bgParam = parseInt(params.get("bg") || "", 10);
+if (bgParam >= 0 && bgParam < BGS.length) bgIdx = bgParam;
+syncBgBtn();
 document.getElementById("bGrav").classList.toggle("on", gravityOn);
 
 spawn();
