@@ -385,8 +385,12 @@ const postProg = program(`#version 300 es
 
   void main() {
     vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uPixPerWorld;   // world coords
-    vec2 uv = gl_FragCoord.xy / uFboRes;
-    vec2 e = 1.0 / uFboRes;
+    // the field texture is stretched across the whole canvas: uv must be
+    // canvas-normalised (fragCoord/uRes), NOT fbo-normalised — dividing by
+    // uFboRes squashed the liquid into the bottom-left fboScale fraction
+    // of the window while the dish/glow stayed centred
+    vec2 uv = gl_FragCoord.xy / uRes;
+    vec2 e = 1.0 / uFboRes;   // one texel in uv space, for the gradient
 
     float f  = texture(uField, uv).r / uWeight;
     float fx = texture(uField, uv + vec2(e.x, 0.0)).r / uWeight;
@@ -640,6 +644,16 @@ resize();
 window.__ferro = { ready: false, steps: 0, n: N, active: () => activeN, fps: 0, stats: null,
   magnet: () => ({ x: magnet.x, y: magnet.y }),
   view: () => ({ viewHalfH, cw, ch, dpr }),
+  // centroid of the liquid within 0.45 of the magnet — where the fluid
+  // actually reacts, vs where the cursor/dot is
+  nearMagnet: () => {
+    let sx = 0, sy = 0, n = 0;
+    for (let i = 0; i < activeN; i++) {
+      const d = Math.hypot(px[i] - magnet.x, py[i] - magnet.y);
+      if (d < 0.45) { sx += px[i]; sy += py[i]; n++; }
+    }
+    return n ? { x: +(sx / n).toFixed(3), y: +(sy / n).toFixed(3), n } : null;
+  },
   pstate: () => {
     let bad = 0, out = 0, slow = 0;
     let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
@@ -695,6 +709,24 @@ function probePixels() {
     if (py[i] > 0.3) hot++;
     if (py[i] > -0.2) lifted++;
   }
+  // composite check: the FINAL canvas row through the pool (world y=-0.7) —
+  // x-centroid of bright pixels. Catches liquid rendered off/unscaled vs the
+  // dish in the composited image (the field-FBO reads above can't see that).
+  let rowCx = null;
+  {
+    const pixPerWorld = ch / (2 * viewHalfH);
+    const fy = Math.round(ch / 2 - 0.7 * pixPerWorld);   // fragCoord y is from the bottom
+    if (fy >= 0 && fy < ch) {
+      const row = new Uint8Array(cw * 4);
+      gl.readPixels(0, fy, cw, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
+      let s = 0, sx = 0;
+      for (let x = 0; x < cw; x++) {
+        const l = (row[4 * x] + row[4 * x + 1] + row[4 * x + 2]) / 3;
+        if (l > 40) { s += l; sx += l * x; }
+      }
+      if (s > 0) rowCx = +(sx / s).toFixed(1);
+    }
+  }
   window.__ferro.stats = {
     mass: +sum.toFixed(1),
     centroid: [+cxw.toFixed(3), +cyw.toFixed(3)],
@@ -702,6 +734,7 @@ function probePixels() {
     vavg: +(vavg / activeN).toFixed(3),
     highFrac: +(hot / activeN).toFixed(3),
     liftedFrac: +(lifted / activeN).toFixed(3),
+    rowCx,
   };
 }
 
