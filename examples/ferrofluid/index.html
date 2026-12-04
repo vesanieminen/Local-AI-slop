@@ -58,7 +58,7 @@
     <button id="bReset">RESET</button>
   </div>
 </div>
-<div class="ui bottom"><div id="hint">drag anywhere — the magnet follows · gravity off makes it float</div></div>
+<div class="ui bottom"><div id="hint">the magnet lives under your cursor — drag on touch · gravity off makes it float</div></div>
 
 <script>
 "use strict";
@@ -179,7 +179,7 @@ let gravityOn = true;
 
 function magnetTarget(t) {
   if (magOff || magParked) return;
-  if (interacting) return;
+  if (interacting || hovering) return;   // pointer owns the magnet
   if (t - lastInteract < 3.5) return;             // hold still briefly
   // idle attract mode: a small stir near the bottom-centre of the dish —
   // the magnet stays at/below the pool surface so it ripples and mounds
@@ -553,18 +553,39 @@ function toWorld(ev) {
   const s = r.height * 0.5 / viewHalfH;   // exactly the render scale
   return [(ev.clientX - r.left - r.width / 2) / s, (r.height / 2 - (ev.clientY - r.top)) / s];
 }
+// the magnet snaps exactly onto the pointer — the glowing dot sits right
+// under the cursor, never trailing it (no lerp while pointer-controlled)
+function magnetToPointer(ev) {
+  let [wx, wy] = toWorld(ev);
+  const ml = Math.hypot(wx, wy);
+  if (ml > DISH * 0.92) { wx *= DISH * 0.92 / ml; wy *= DISH * 0.92 / ml; }
+  magnet.tx = magnet.x = wx;
+  magnet.ty = magnet.y = wy;
+  lastInteract = simTime;
+}
+let hovering = false;   // mouse/pen over the canvas: magnet stays under it
 canvas.addEventListener("pointerdown", ev => {
-  interacting = true; lastInteract = simTime;
+  interacting = true;
   canvas.setPointerCapture(ev.pointerId);
-  [magnet.tx, magnet.ty] = toWorld(ev);
+  magnetToPointer(ev);
   hint.classList.add("gone");
   ev.preventDefault();
 });
 canvas.addEventListener("pointermove", ev => {
-  if (!interacting) return;
-  lastInteract = simTime;
-  [magnet.tx, magnet.ty] = toWorld(ev);
+  // mouse hover steers the magnet with no button held; touch steers while dragging
+  const hoverCapable = ev.pointerType === "mouse" || ev.pointerType === "pen";
+  if (!interacting && !hoverCapable) return;
+  magnetToPointer(ev);
   ev.preventDefault();
+});
+canvas.addEventListener("pointerover", ev => {
+  if (ev.pointerType !== "mouse" && ev.pointerType !== "pen") return;
+  hovering = true;
+  magnetToPointer(ev);
+});
+canvas.addEventListener("pointerout", ev => {
+  if (ev.pointerType !== "mouse" && ev.pointerType !== "pen") return;
+  hovering = false;
 });
 const endPointer = ev => { interacting = false; lastInteract = simTime; };
 canvas.addEventListener("pointerup", endPointer);
@@ -619,6 +640,8 @@ spawn();
 resize();
 
 window.__ferro = { ready: false, steps: 0, n: N, active: () => activeN, fps: 0, stats: null,
+  magnet: () => ({ x: magnet.x, y: magnet.y }),
+  view: () => ({ viewHalfH, cw, ch, dpr }),
   pstate: () => {
     let bad = 0, out = 0, slow = 0;
     let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
