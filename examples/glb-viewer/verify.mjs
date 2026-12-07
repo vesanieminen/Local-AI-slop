@@ -58,7 +58,7 @@ const jointDelta = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][
   ok(v.loaded, 'desktop: model loaded');
   ok(v.tris === 19992, 'desktop: triangle count', `${v.tris}`);
   ok(v.joints === 69, 'desktop: joint count', `${v.joints}`);
-  ok(JSON.stringify(v.clipList) === JSON.stringify(['attack', 'death', 'hit', 'idle', 'jump', 'run', 'walk']),
+  ok(JSON.stringify(v.clipList) === JSON.stringify(['idle', 'walk', 'run', 'jump', 'attack', 'hit', 'death']),
     'desktop: seven clips named', v.clipList.join(','));
   ok(v.clip === 'walk' && Math.abs(v.time - 1.0) < 0.01 && !v.playing,
     'desktop: clip/t/paused URL params honored', `clip=${v.clip} t=${v.time.toFixed(2)}`);
@@ -95,15 +95,32 @@ const jointDelta = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][
     const range = hi - lo;
     const idleMove = pos('idle', 0).map((p, i) => { const q = pos('idle', 1.0)[i]; return Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]); });
     const seam = pos('walk', 0).map((p, i) => { const q = pos('walk', d - 0.04)[i]; return Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]); });
+    /* per-clip motion floor: summed per-joint coordinate range over the clip —
+       catches flattened clips (a bad smoothing pass once turned idle dead-still) */
+    const motion = {};
+    for (const c of V.clips) {
+      const di = V.clips.indexOf(c), dd = V.clipDurations[di];
+      const S = [0, 0.2, 0.4, 0.6, 0.8, 1].map(f => pos(c, dd * f));
+      let sum = 0;
+      for (let j = 0; j < S[0].length; j++) {
+        let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+        for (const s of S) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], s[j][k]); mx[k] = Math.max(mx[k], s[j][k]); }
+        sum += Math.max(mx[0]-mn[0], mx[1]-mn[1], mx[2]-mn[2]);
+      }
+      motion[c] = +sum.toFixed(3);
+    }
     return {
       walkRange: range,
       idleMaxMove: Math.max(...idleMove),
       seamMean: seam.reduce((a, b) => a + b, 0) / seam.length,
+      motion,
     };
   })()`);
   ok(m.walkRange > 0.015, 'desktop: walk foot cycles through the air', `range=${m.walkRange.toFixed(3)} m`);
-  ok(m.idleMaxMove > 0.0001 && m.idleMaxMove < 0.05, 'desktop: idle breathes (small, bounded)', `max=${m.idleMaxMove.toFixed(4)} m`);
+  ok(m.idleMaxMove > 0.004 && m.idleMaxMove < 0.05, 'desktop: idle breathes (small, bounded)', `max=${m.idleMaxMove.toFixed(4)} m`);
   ok(m.seamMean < 0.03, 'desktop: walk loop seam closes', `mean joint gap=${m.seamMean.toFixed(4)} m`);
+  const flat = Object.entries(m.motion).filter(([, v]) => v < 0.12);
+  ok(flat.length === 0, 'desktop: every clip actually moves (no flattened clips)', Object.entries(m.motion).map(([k, v]) => `${k}=${v}`).join(' '));
 
   /* live playback advances */
   await page.evaluate('window.__viewer.setTime(0); window.__viewer.setClip("run");');
