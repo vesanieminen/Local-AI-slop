@@ -394,6 +394,28 @@
       </div>
     </a>
 
+    <a class="card" href="examples/glb-viewer/">
+      <img src="examples/glb-viewer/screenshot.png" alt="The GLB Animation Viewer showing a textured Velociraptor caught mid-stride on a dark grid floor, its clip bar lit with seven chips — attack, death, hit, idle, jump, run, walk — under a transport row with play, scrub, loop, speed and bone toggles" loading="lazy" />
+      <div class="body">
+        <h2>GLB Animation Viewer — watch any rigged model move</h2>
+        <p>A rigged-character eyeball tool, shipped as the Velociraptor this
+          repo generated through the ComfyUI → UniMate pipeline: seven named
+          clips (idle, walk, run, jump, attack, hit, death) on a 69-joint
+          skeleton, 20k triangles. No three.js, no libraries — one HTML file
+          parses the glTF-binary container by hand (chunks, accessors,
+          bufferViews, skins, STEP/LINEAR keyframes), uploads the base-color
+          texture as sRGB, and drives GPU skinning through a uniform buffer in
+          raw WebGL2. Orbit by dragging, zoom by pinch or wheel, tap a clip
+          chip, scrub the timeline frame-accurately, halve the speed to catch a
+          footslide, flip on the 🦴 bone overlay, and drag-drop any other .glb
+          from disk to inspect it instead. Deep-link any state with URL
+          params — <code>?clip=walk&t=1.0&amp;paused=1&amp;az=-38&amp;zoom=0.8</code>
+          — so a motion bug report becomes a clickable link. One file, no
+          assets but the raptor.</p>
+        <div class="tags"><span class="tag">WebGL2</span><span class="tag">hand-rolled glTF parser</span><span class="tag">GPU skinning</span><span class="tag">clip playback</span><span class="tag">drag-drop any .glb</span><span class="tag">single file</span></div>
+      </div>
+    </a>
+
     <a class="card" href="examples/dinobrawl/">
       <img src="examples/dinobrawl/screenshot.png" alt="Dino Brawl — a green cartoon T-Rex chomps the armored Ankylosaurus on a sunny beach, praise text and stars bursting, big kid-size buttons below" loading="lazy" />
       <div class="card-body">
