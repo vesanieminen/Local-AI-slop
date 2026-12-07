@@ -80,6 +80,15 @@ const jointDelta = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][
   })()`);
   ok(frameDiff > 0.5, 'desktop: rendered frames differ across walk time', `mean luma Δ=${frameDiff.toFixed(2)}`);
 
+  /* definitive GPU skinning check: renders the mesh twice offscreen — real
+     per-joint matrices vs every joint pinned to bone 0. A normalization/wiring
+     bug that collapses all vertices onto bone 0 (the 'mesh just rides the
+     root' symptom) makes the two renders pixel-identical. */
+  const skinTest = await page.evaluate('window.__viewer.gpuSkinSilhouetteTest()');
+  ok(skinTest.fbOk && skinTest.differs && skinTest.diffPct > 10,
+    'desktop: mesh is really skinned (per-joint vs bone-0 renders differ)',
+    `real=${skinTest.real}px pinned=${skinTest.pinned}px diff=${skinTest.diffPct}%`);
+
   /* motion probes straight from the skinning math */
   const m = await page.evaluate(`(() => {
     const V = window.__viewer;
