@@ -219,15 +219,18 @@ await wait(500);
 const mosa = await page.evaluate(async () => {
   await new Promise(r => setTimeout(r, 400));
   const m = window.__probe.mosaInfo();
-  const s = window.__probe.shellCheck('mosasaurus'), l = window.__probe.limbCheck('mosasaurus');
+  const s = window.__probe.shellCheck('mosasaurus'), cl = window.__probe.clips('mosasaurus');
+  const m1 = window.__probe.boneMotion('mosasaurus');      // the sea king swims of its own accord
+  await new Promise(r => setTimeout(r, 500));
+  const m2 = window.__probe.boneMotion('mosasaurus');
   return { m, joints: Object.keys(window.__probe.joints('mosasaurus')).length,
-    shell: s ? s.agree / (s.agree + s.opp) : 0, limbs: l || [] };
+    shell: s ? s.agree / (s.agree + s.opp) : 0, cl, motion: m2 === null ? -1 : +(m2 - m1).toFixed(3) };
 });
 ok(mosa.m && mosa.m.alive && mosa.m.g < -2, 'a Mosasaurus patrols the deep water', JSON.stringify(mosa.m));
-const badLim = mosa.limbs.filter(x => !x.ok);
-ok(mosa.joints > 4 && mosa.shell > 0.9 && mosa.limbs.length >= 2 && !badLim.length,
-  'the Mosasaurus is built right',
-  `joints=${mosa.joints} shell=${(mosa.shell * 100).toFixed(0)}% limbs=${mosa.limbs.length}${badLim.length ? ' ' + JSON.stringify(badLim) : ''}`);
+ok(mosa.cl && mosa.cl.mixer && ['attack', 'death', 'hit', 'idle', 'jump', 'run', 'walk']
+  .every(c => mosa.cl.clips.includes(c)) && mosa.cl.now && mosa.motion > 0.02 && mosa.shell > 0.9,
+  'the Mosasaurus swims on its own GLB clips',
+  `${mosa.cl.clips.length} clips, now=${mosa.cl.now} bone travel ${mosa.motion} shell=${(mosa.shell * 100).toFixed(0)}%`);
 
 // ---------- bodies: rigs, shells, and legs that meet the belly ----------
 for (const k of roster.list) {
@@ -264,7 +267,7 @@ for (const k of roster.list) {
     badLimbs.length ? JSON.stringify(badLimbs) : `${b.limbs.length} limbs`);
 }
 
-// ---------- the stomp lifts a fore foot up and forward ----------
+// ---------- the giant stomp: the game throws it, the model plays its own attack clip ----------
 const stomp = await page.evaluate(async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const pr = window.__probe;
@@ -277,20 +280,19 @@ const stomp = await page.evaluate(async () => {
   pr.state().enemies.forEach(e => pr.placeEnemy(e.key, p.x + 60, p.z + 60, 0)); // clear strays behind us
   pr.placeEnemy('diplodocus', p.x + 6, p.z, Math.PI);
   pr.bite();
-  let maxZ = 0, maxX = 0, sawStomp = 0;
+  let sawStomp = 0, sawAttackClip = 0;
   for (let i = 0; i < 14; i++) {
     await sleep(60);
-    if (pr.moveOf('player').move !== 'stomp') continue;   // ignore walk/idle frames
+    const mv = pr.moveOf('player');
+    if (mv.move !== 'stomp') continue;   // ignore walk/idle frames
     sawStomp++;
-    const j = pr.jointRot('player', 'legFR');   // the rotation the game animates, before world-frame mixing
-    if (!j) continue;
-    maxZ = Math.max(maxZ, Math.abs(j[2])); maxX = Math.max(maxX, Math.abs(j[0]));
+    if (mv.stomp > 0) sawAttackClip += (pr.clips().now === 'attack') ? 1 : 0;
   }
   return { move: sawStomp ? 'stomp' : pr.moveOf('player').move, samples: sawStomp,
-    maxZ: +maxZ.toFixed(2), maxX: +maxX.toFixed(2) };
+    attackClips: sawAttackClip };
 });
-ok(stomp.move === 'stomp' && stomp.samples >= 3 && stomp.maxZ > 0.25 && stomp.maxX < 0.08,
-  'the giant stomp lifts a fore foot up and forward', JSON.stringify(stomp));
+ok(stomp.move === 'stomp' && stomp.samples >= 3 && stomp.attackClips >= 2,
+  'the giant stomp rides the model\'s own attack clip', JSON.stringify(stomp));
 
 // ---------- venom: it always spits, you can see it, and it poisons ----------
 const goo = await page.evaluate(async () => {

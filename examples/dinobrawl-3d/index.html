@@ -1416,11 +1416,15 @@ const ASSET={hunter:'human'};
    shorter than the hand-built rigs, so the model gets a yaw + size fix.
    Each s is solved so rawBindHeight × SPECIES.scale × s lands on the old
    hand-built rig's height — ch.tall drives camera framing, hitboxes and
-   saddle line.                                                          */
+   saddle line. The Brachiosaurus and Mosasaurus re-exports are the odd
+   ones out: authored to the hand-built models' own size and already facing
+   +X, so rotY 0 and s 1.0 keep tall/len exactly where they were; the sea
+   king adds a posY to sink its taller profile back to the old waterline. */
 const MODEL_FIX={raptor:{rotY:Math.PI/2,s:2.50},trex:{rotY:Math.PI/2,s:4.63},
   allo:{rotY:Math.PI/2,s:4.68},spino:{rotY:Math.PI/2,s:5.38},ankylo:{rotY:Math.PI/2,s:2.62},
   dilopho:{rotY:Math.PI/2,s:3.34},dr:{rotY:Math.PI/2,s:5.25},
-  trike:{rotY:Math.PI/2,s:3.38},diplodocus:{rotY:Math.PI/2,s:4.19}};
+  trike:{rotY:Math.PI/2,s:3.38},diplodocus:{rotY:Math.PI/2,s:4.19},
+  brachiosaurus:{rotY:0,s:1.0},mosasaurus:{rotY:0,s:1.0,posY:-1.3}};
 /* every island gets its own five challengers, rolled from that island's seed,
    so a new map means a new cast — and never two of the mountain-sized giants.
    The winter world is special: nothing lives there but raptors. */
@@ -1496,7 +1500,7 @@ function makeChar(key){
     riding:null,riders:[],shakeT:0,peckCd:0,rideShift:0,rideHop:0};
   const s=sp.scale;model.scale.set(s,s,s);
   const mf=MODEL_FIX[key];
-  if(rigged&&mf){fix.rotation.y=mf.rotY||0;fix.scale.set(mf.s||1,mf.s||1,mf.s||1);}
+  if(rigged&&mf){fix.rotation.y=mf.rotY||0;fix.scale.set(mf.s||1,mf.s||1,mf.s||1);fix.position.y=mf.posY||0;}
   if(rigged){                                  // the model's own clips drive it — see the clip engine below
     ch.mixer=new THREE.AnimationMixer(model);
     ch.act={};ch.clipNow=null;
