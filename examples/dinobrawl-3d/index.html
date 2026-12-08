@@ -351,7 +351,8 @@ fit();addEventListener('resize',()=>{fit();camera.aspect=innerWidth/innerHeight;
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x9fd8e8);
 scene.fog=new THREE.Fog(0x9fd8e8,tier==='low'?90:140,tier==='low'?260:560);
-const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,0.1,1600);
+const BASE_FOV=62;                    // every pane's lens is derived from THIS, never from a live camera —
+const camera=new THREE.PerspectiveCamera(BASE_FOV,innerWidth/innerHeight,0.1,1600);  // P1's lens is the global one
 const hemi=new THREE.HemisphereLight(0xffffff,0x54703f,1.55);scene.add(hemi);
 const sun=new THREE.DirectionalLight(0xfff2cf,1.7);sun.position.set(60,90,30);scene.add(sun);
 const fill=new THREE.DirectionalLight(0xcfe4ff,0.5);fill.position.set(-50,40,-60);scene.add(fill);
@@ -1879,7 +1880,7 @@ function makePm(ch,slot){
     knockedOut:false,downT:0,ovWake:false,grabTarget:null,grabT:0,grabCd:0,
     atkCool:0,rideGrabPrev:false,zn:null,
     camYaw:slot===0?0:ch.yaw,camManual:false,camZ:1,camB:0,napBias:0,napC:null,napCT:0,napPix:0,
-    pin:slot===0?PIN0:newPin(),cam:slot===0?camera:new THREE.PerspectiveCamera(62,1,0.1,1600),
+    pin:slot===0?PIN0:newPin(),cam:slot===0?camera:new THREE.PerspectiveCamera(BASE_FOV,1,0.1,1600),
     hud:null,vp:null};
 }
 function enterP(ch){                   // this hero now speaks through the globals
@@ -4509,13 +4510,16 @@ function layoutVps(){
   }
 }
 function renderWorlds(){
-  if(players.length<=1){renderer.render(scene,camera);return;}
+  if(players.length<=1){                             // solo: P1's lens WAS the half-pane one a frame ago —
+    camera.aspect=innerWidth/innerHeight;            // give it back the full screen, at the full-angle lens
+    camera.fov=BASE_FOV;camera.updateProjectionMatrix();
+    renderer.render(scene,camera);return;}
   const H=innerHeight;
   renderer.setScissorTest(true);
   for(const pl of players){
     const v=pl.pm.vp||vpRect(players.indexOf(pl)),C=pl.pm.cam,a=v.w/v.h;
     C.aspect=a;                                  // keep the same view width as full screen would give
-    C.fov=clamp(2*Math.atan(Math.tan(camera.fov*Math.PI/360)*(innerWidth/innerHeight)/a)*180/Math.PI,45,95);
+    C.fov=clamp(2*Math.atan(Math.tan(BASE_FOV*Math.PI/360)*(innerWidth/innerHeight)/a)*180/Math.PI,45,95);
     C.updateProjectionMatrix();
     renderer.setViewport(v.x,H-v.y-v.h,v.w,v.h);
     renderer.setScissor(v.x,H-v.y-v.h,v.w,v.h);
@@ -4925,6 +4929,7 @@ window.__probe={
   camInfo(){const d=Math.hypot(camera.position.x-player.x,camera.position.z-player.z);
     return{d:+d.toFixed(1),h:+(camera.position.y-player.y).toFixed(1),
       fov:camera.fov,tall:+(player.tall||0).toFixed(2),len:+(player.len||0).toFixed(2)};},
+  camState(){return{fov:+camera.fov.toFixed(1),aspect:+camera.aspect.toFixed(3)};},
   shellCheck(which='player'){                              // is the skin on the outside? (winding vs normals)
     const ch=which==='player'?player:enemies.find(e=>e.key===which);if(!ch)return null;
     let agree=0,opp=0,bad=[];

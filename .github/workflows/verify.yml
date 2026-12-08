@@ -1,0 +1,53 @@
+name: Verify examples
+
+# The examples ship their own smoke suites (examples/*/verify.mjs): headless
+# Chromium, software GL/WebGPU, no display needed. Run them all in parallel on
+# every PR and push — faster than anyone's laptop, and the flaky-by-seed
+# physics/terrain checks get one honest retry before anyone is blamed.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - example: cyberdeck      # Rune build: web checks serve from the committed dist/
+            serve: dist
+            args: --url http://127.0.0.1:8123/
+          - example: futhark        # same shape as cyberdeck
+            serve: dist
+            args: --url http://127.0.0.1:8123/
+          - example: dinobrawl-3d   # self-serving static example
+          - example: glb-viewer     # self-serving static example
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright (pinned to the local version)
+        run: |
+          npm install --no-save --no-package-lock playwright@1.64.1
+          npx playwright install --with-deps chromium
+
+      - name: Serve the built example
+        if: matrix.serve
+        run: python3 -m http.server 8123 --directory "examples/${{ matrix.example }}/${{ matrix.serve }}" &
+
+      - name: Verify ${{ matrix.example }}
+        shell: bash
+        run: |
+          status=1
+          for attempt in 1 2; do
+            if node "examples/${{ matrix.example }}/verify.mjs" ${{ matrix.args }}; then status=0; break; fi
+            [ "$attempt" = 1 ] && echo "::warning::${{ matrix.example }} verify failed once — retrying (suites draw random seeds)"
+          done
+          exit $status

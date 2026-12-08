@@ -865,9 +865,12 @@ ok(await mp.evaluate(() => !!document.querySelector('.pmenu[data-o="1"] .leaveB'
 await mp.keyboard.press('KeyX'); await wait(900);
 const back = await mp.evaluate(() => ({ n: window.__probe.pcount(),
   panes: document.querySelectorAll('.vp').length,
+  cam: window.__probe.camState(),
   heartsBack: getComputedStyle(document.getElementById('hearts')).display }));
 ok(back.n === 1 && back.panes === 0 && back.heartsBack !== 'none',
   'LEAVE GAME: P2 walks out and the screen un-splits itself', JSON.stringify(back));
+ok(Math.abs(back.cam.fov - 62) < 1 && Math.abs(back.cam.aspect - 1280 / 800) < 0.01,
+  'and the lone hero\'s view scales back to the whole screen', `fov=${back.cam.fov} aspect=${back.cam.aspect}`);
 await mp.close();
 // ---------- gamepads: every fresh controller is one button away from the brawl ----------
 const pads = await open({ viewport: { width: 1280, height: 800 } });
