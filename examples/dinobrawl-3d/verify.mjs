@@ -235,6 +235,11 @@ for (const k of roster.list) {
     window.__probe.switchTo(k);
     await new Promise(r => setTimeout(r, 260));
     const s = window.__probe.shellCheck(), l = window.__probe.limbCheck();
+    // motion is measured with the walk clip kicked on, not at idle: some exports
+    // idle on two identical keys — a deliberate statue (ankylo) — and a standing
+    // sample would chase hit-reaction noise. The game's clip-hold keeps the walk
+    // playing for the sample window: it proves the skin rides the clips.
+    window.__probe.playClip('walk');
     const m1 = window.__probe.boneMotion();
     await new Promise(r => setTimeout(r, 450));
     const m2 = window.__probe.boneMotion();

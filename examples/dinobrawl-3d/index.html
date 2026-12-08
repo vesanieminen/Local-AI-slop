@@ -1411,12 +1411,13 @@ const SPECIES={
 /* species keys that reuse another model file */
 const ASSET={hunter:'human'};
 /* Skinned-GLB characters (the Velociraptor, the T-Rex, the Allosaur, the
-   Spinosaurus): bind pose faces +Z and stands a head shorter than the
-   hand-built rigs, so the model gets a yaw + size fix. Each s is solved so
-   rawBindHeight × SPECIES.scale × s lands on the old hand-built rig's height
-   — ch.tall drives camera framing, hitboxes and saddle line.               */
+   Spinosaurus, the Ankylosaurus): bind pose faces +Z and stands a head
+   shorter than the hand-built rigs, so the model gets a yaw + size fix.
+   Each s is solved so rawBindHeight × SPECIES.scale × s lands on the old
+   hand-built rig's height — ch.tall drives camera framing, hitboxes and
+   saddle line.                                                            */
 const MODEL_FIX={raptor:{rotY:Math.PI/2,s:3.07},trex:{rotY:Math.PI/2,s:4.63},
-  allo:{rotY:Math.PI/2,s:4.68},spino:{rotY:Math.PI/2,s:5.38}};
+  allo:{rotY:Math.PI/2,s:4.68},spino:{rotY:Math.PI/2,s:5.38},ankylo:{rotY:Math.PI/2,s:2.62}};
 /* every island gets its own five challengers, rolled from that island's seed,
    so a new map means a new cast — and never two of the mountain-sized giants.
    The winter world is special: nothing lives there but raptors. */
@@ -4879,6 +4880,8 @@ window.__probe={
     const ch=which==='player'?player:enemies.find(e=>e.key===which);
     return ch?{mixer:!!ch.mixer,clips:Object.keys(ch.act||{}),now:ch.clipNow||null,
       speed:+(ch.speed||0).toFixed(2),tall:+(ch.tall||0).toFixed(2),len:+(ch.len||0).toFixed(2)}:null;},
+  playClip(n){const ch=player;if(!ch.mixer)return null;        // ride the game's own clip-hold: poseClips keeps it playing
+    clipTo(ch,n);ch.clipHold=n;ch.clipHoldT=0.5;return ch.clipNow;},
   boneBox(which='player'){                             // world extent of the bones: grounding & facing
     const ch=which==='player'?player:enemies.find(e=>e.key===which);
     if(!ch||!ch.mixer)return null;
