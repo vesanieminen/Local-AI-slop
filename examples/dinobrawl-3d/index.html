@@ -1409,9 +1409,9 @@ const SPECIES={
 };
 /* species keys that reuse another model file */
 const ASSET={hunter:'human'};
-/* skinned-GLB characters (the Velociraptor): bind pose faces +Z and stands a
-   head shorter than the hand-built rigs, so the model gets a yaw + size fix. */
-const MODEL_FIX={raptor:{rotY:Math.PI/2,s:3.07}};
+/* skinned-GLB characters (the Velociraptor, the T-Rex): bind pose faces +Z and
+   stands a head shorter than the hand-built rigs, so the model gets a yaw + size fix. */
+const MODEL_FIX={raptor:{rotY:Math.PI/2,s:3.07},trex:{rotY:Math.PI/2,s:3.97}};
 /* every island gets its own five challengers, rolled from that island's seed,
    so a new map means a new cast — and never two of the mountain-sized giants.
    The winter world is special: nothing lives there but raptors. */
