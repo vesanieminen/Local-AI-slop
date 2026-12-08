@@ -318,6 +318,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
+import { clone as cloneRig } from './vendor/SkeletonUtils.js';
 
 /* ============================== helpers ============================== */
 const clamp = (v,a,b)=>v<a?a:v>b?b:v, lerp=(a,b,t)=>a+(b-a)*t;
@@ -1408,6 +1409,9 @@ const SPECIES={
 };
 /* species keys that reuse another model file */
 const ASSET={hunter:'human'};
+/* skinned-GLB characters (the Velociraptor): bind pose faces +Z and stands a
+   head shorter than the hand-built rigs, so the model gets a yaw + size fix. */
+const MODEL_FIX={raptor:{rotY:Math.PI/2,s:3.07}};
 /* every island gets its own five challengers, rolled from that island's seed,
    so a new map means a new cast — and never two of the mountain-sized giants.
    The winter world is special: nothing lives there but raptors. */
@@ -1444,17 +1448,20 @@ const loader=new GLTFLoader();
 const geoCache={};
 async function loadSpecies(key){
   const file=`assets/${ASSET[key]||key}.glb`;
-  if(!geoCache[key]){const g=await loader.loadAsync(file);geoCache[key]={scene:g.scene};}
+  if(!geoCache[key]){const g=await loader.loadAsync(file);
+    geoCache[key]={scene:g.scene,clips:g.animations||[]};}   // skinned models ship their own clips
   return geoCache[key];
 }
 const shadowG=new THREE.CircleGeometry(1,18).rotateX(-Math.PI/2);
 const shadowM=new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:0.22,depthWrite:false});
 function makeChar(key){
-  const sp=SPECIES[key],proto=geoCache[key].scene;
-  const model=proto.clone(true);
+  const sp=SPECIES[key],geo=geoCache[key],proto=geo.scene;
+  const rigged=geo.clips.length>0;               // a skinned GLB that brings its own animation clips
+  const model=rigged?cloneRig(proto):proto.clone(true);   // skinned meshes must be cloned as a rig
   const joints={},mats=[];
   model.traverse(o=>{
-    if(o.isMesh){o.material=o.material.clone();o.material.vertexColors=true;
+    if(o.isMesh){o.material=o.material.clone();
+      if(o.geometry.attributes.color)o.material.vertexColors=true;
       o.material.side=THREE.DoubleSide;            // hand-built rigs have one or two lonely shells:
       mats.push(o.material);}                      // never let a dinosaur be see-through
     else joints[o.name]=o;
@@ -1462,11 +1469,13 @@ function makeChar(key){
   const root=new THREE.Group();          // outer: position+yaw only
   if(sp.noSpear&&joints.spear){joints.spear.visible=false;
     joints.spear.traverse(o=>{o.visible=false;});}   // villagers carry nothing but courage
-  root.add(model);                       // model: pose pitch/roll/breathe/bob
+  const fix=new THREE.Group();           // clip models: permanent facing+size fix (see MODEL_FIX)
+  root.add(fix);
+  fix.add(model);                        // model: pose pitch/roll/breathe/bob
   const shadow=new THREE.Mesh(shadowG,shadowM.clone());
   root.add(shadow);
   scene.add(root);
-  const ch={key,sp,model,root,joints,shadow,mats,tail:[1,2,3,4,5,6,7,8].map(i=>joints['tail'+i]).filter(Boolean),
+  const ch={key,sp,model,root,fix,joints,shadow,mats,tail:[1,2,3,4,5,6,7,8].map(i=>joints['tail'+i]).filter(Boolean),
     x:0,z:0,y:0,yaw:0,speed:0,state:'idle',t:rand(0,10),bob:0,
     hp:sp.hp,atkT:0,cool:0,windup:0,windupMax:1,hurtT:0,deadT:0,fear:0,alive:true,flash:0,
     strikeT:0,roarT:0,roarMax:1,look:{y:0,ty:0,timer:rand(0,3)},yawLag:0,lastYaw:0,
@@ -1477,7 +1486,19 @@ function makeChar(key){
     grabbed:false,swallowed:false,eater:null,snatchT:null,crushCd:0,
     riding:null,riders:[],shakeT:0,peckCd:0,rideShift:0,rideHop:0};
   const s=sp.scale;model.scale.set(s,s,s);
-  const bb=new THREE.Box3().setFromObject(model);      // how big this body really is
+  const mf=MODEL_FIX[key];
+  if(rigged&&mf){fix.rotation.y=mf.rotY||0;fix.scale.set(mf.s||1,mf.s||1,mf.s||1);}
+  if(rigged){                                  // the model's own clips drive it — see the clip engine below
+    ch.mixer=new THREE.AnimationMixer(model);
+    ch.act={};ch.clipNow=null;
+    for(const c of geo.clips)ch.act[c.name]=ch.mixer.clipAction(c);
+    ch.mixer.addEventListener('finished',ev=>{ // a one-shot (attack/hit/jump) hands back to the gait
+      const n=ev.action.getClip().name;
+      if(ch.clipNow===n&&n!=='death')clipTo(ch,baseClip(ch));});
+    clipTo(ch,'idle');
+  }
+  fix.updateMatrixWorld(true);
+  const bb=new THREE.Box3().setFromObject(fix);      // how big this body really is
   ch.tall=Math.max(1,bb.max.y-bb.min.y);ch.len=Math.max(1,bb.max.x-bb.min.x);
   return ch;
 }
@@ -1503,8 +1524,59 @@ function focusOf(ch){ // what the eyes are on
     return b;}
   return ['chase','attack','flee','watch','retreat'].includes(ch.state)?player:null;
 }
+/* ---- clip-driven characters (the new Velociraptor) =====================
+   This skinned GLB ships with idle/walk/run/attack/hit/jump/death baked in,
+   so it skips the procedural joint maths entirely: gait loops crossfade by
+   speed, one-shots punch in over the gait and hand it back when they finish,
+   and death plays once and clamps down on its last frame.                --- */
+const CLIP_LOOP={idle:1,walk:1,run:1};
+const CLIP_TS={attack:2.4,hit:1.3,jump:1.5};   // one-shots run at the game's attack windows, not real time
+function baseClip(ch){
+  if(ch.riding||ch.state==='ride')return'idle';   // on a giant's back it just rides along
+  const sp=ch.sp,spd=Math.abs(ch.speed);let g=ch.gait||'idle';
+  if(g==='run'){if(spd<sp.speed*0.6)g=spd>0.4?'walk':'idle';}        // thresholds with hysteresis,
+  else if(g==='walk'){if(spd>sp.speed*1.05)g='run';else if(spd<0.4)g='idle';}   // so the gait never chatters
+  else{if(spd>sp.speed*0.75)g='run';else if(spd>0.5)g='walk';}
+  ch.gait=g;return g;
+}
+function clipTo(ch,name){
+  if(!ch.act||!ch.act[name]||ch.clipNow===name)return;
+  const prev=ch.act[ch.clipNow];
+  ch.clipNow=name;
+  const a=ch.act[name],loop=!!CLIP_LOOP[name];
+  a.clampWhenFinished=!loop;a.paused=false;
+  a.setLoop(loop?THREE.LoopRepeat:THREE.LoopOnce,Infinity);
+  a.setEffectiveTimeScale(CLIP_TS[name]||1);
+  a.reset().fadeIn(0.18).play();
+  if(prev)prev.fadeOut(0.18);
+}
+function poseClips(ch,dt){
+  if(ch.alive){                            // these timers decayed inside the procedural poseChar: run them here too
+    ch.strikeT=Math.max(0,ch.strikeT-dt);
+    ch.roarT=Math.max(0,ch.roarT-dt);
+    ch.stompT=Math.max(0,ch.stompT-dt);ch.spinT=Math.max(0,ch.spinT-dt);
+    ch.goreT=Math.max(0,ch.goreT-dt);ch.flareT=Math.max(0,ch.flareT-dt);
+  }
+  let want;
+  if(!ch.alive)want='death';
+  else if(ch.grabbed||ch.hurtT>0)want='hit';
+  else if(ch.windup>0||ch.strikeT>0){want='attack';ch.clipHold='attack';
+    ch.clipHoldT=Math.max(ch.clipHoldT||0,0.55);}                   // a bite keeps its clip through the whole swing
+  else if((ch.clipHoldT=(ch.clipHoldT||0)-dt)>0)want=ch.clipHold;   // leap-on / thrown-off stingers
+  else want=baseClip(ch);
+  clipTo(ch,want);
+  const a=ch.act[ch.clipNow];
+  if(a&&ch.clipNow==='run')a.setEffectiveTimeScale(0.9+1.1*clamp(Math.abs(ch.speed)/ch.sp.run,0,1));
+  if(a&&ch.clipNow==='walk')a.setEffectiveTimeScale(clamp(Math.abs(ch.speed)/ch.sp.speed,0.6,1.2));
+  ch.mixer.update(dt);
+  const fl=ch.flash>0;
+  ch.mats.forEach(m=>{if(m.emissive)m.emissive.setRGB(fl?0.5:0,fl?0.12:0,fl?0.1:0);});
+  ch.shadow.visible=true;
+  const sr=1.5*ch.sp.scale;ch.shadow.scale.set(sr,sr,sr);
+}
 function poseChar(ch,dt){
   const sp=ch.sp,J=ch.joints,M=ch.model,s=sp.scale,quad=sp.kind==='quad';
+  if(ch.mixer){poseClips(ch,dt);return;}    // a model with its own clips answers for itself
   if(!ch.alive){poseDeath(ch,dt);return;}
   ch.strikeT=Math.max(0,ch.strikeT-dt);
   ch.roarT=Math.max(0,ch.roarT-dt);
@@ -2639,6 +2711,7 @@ function mountHost(host,rider,tame){
     else if(host.isPlayer)toast(`A raptor leapt onto your back! Run and buck to shake it off!`,2400);
   }
   SFX.bite(rider);flare(rider,0.7);
+  if(rider.mixer){rider.clipHold='jump';rider.clipHoldT=1.3;}   // clip models show the leap onto the saddle
   return true;
 }
 function unmountRider(rider,flung){
@@ -2656,6 +2729,7 @@ function unmountRider(rider,flung){
   }
   rider.y=terrainH(rider.x,rider.z);
   rider.state='idle';rider.speed=0;rider.windup=0;rider.strikeT=0;
+  if(flung&&rider.mixer)rider.hurtT=0.5;            // clip models take the tumble with the hit clip
   if(!rider.alive)return;
   if(flung){
     rider.shakeCd=(rider.shakeCd||0)+rand(7,12);rider.cool=Math.max(rider.cool,1.5);
@@ -4793,6 +4867,26 @@ window.__probe={
     vx:+v.vx.toFixed(1),vy:+v.vy.toFixed(1),ground:+terrainH(v.x,v.z).toFixed(2),fromPlayer:!!v.from.isPlayer}));},
   venomLast(){return lastVenom;},
   gooCount(){return goo.length;},
+  clips(which='player'){                               // clip-driven model: which clips exist, which plays now
+    const ch=which==='player'?player:enemies.find(e=>e.key===which);
+    return ch?{mixer:!!ch.mixer,clips:Object.keys(ch.act||{}),now:ch.clipNow||null,
+      speed:+(ch.speed||0).toFixed(2),tall:+(ch.tall||0).toFixed(2),len:+(ch.len||0).toFixed(2)}:null;},
+  boneBox(which='player'){                             // world extent of the bones: grounding & facing
+    const ch=which==='player'?player:enemies.find(e=>e.key===which);
+    if(!ch||!ch.mixer)return null;
+    let lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
+    ch.model.traverse(b=>{if(!b.isBone)return;b.updateWorldMatrix(true,false);
+      const e=b.matrixWorld.elements;
+      for(let i=0;i<3;i++){lo[i]=Math.min(lo[i],e[12+i]);hi[i]=Math.max(hi[i],e[12+i]);}});
+    return{lo:lo.map(v=>+v.toFixed(2)),hi:hi.map(v=>+v.toFixed(2)),
+      span:[0,1,2].map(i=>+(hi[i]-lo[i]).toFixed(2))};},
+  boneMotion(which='player'){                          // total bone travel between successive calls
+    const ch=which==='player'?player:enemies.find(e=>e.key===which);
+    if(!ch||!ch.mixer)return null;
+    const p=[];ch.model.traverse(b=>{if(b.isBone){b.updateWorldMatrix(true,false);
+      p.push(b.matrixWorld.elements[12],b.matrixWorld.elements[13],b.matrixWorld.elements[14]);}});
+    let d=0;if(ch.__bp&&ch.__bp.length===p.length)for(let i=0;i<p.length;i++)d+=Math.abs(p[i]-ch.__bp[i]);
+    ch.__bp=p;return +d.toFixed(3);},
   limbCheck(which='player'){                              // do the legs actually reach the body?
     const ch=which==='player'?player:enemies.find(e=>e.key===which);if(!ch)return null;
     let body=null;const legs=[];
