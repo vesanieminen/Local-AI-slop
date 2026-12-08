@@ -235,8 +235,12 @@ for (const k of roster.list) {
     window.__probe.switchTo(k);
     await new Promise(r => setTimeout(r, 260));
     const s = window.__probe.shellCheck(), l = window.__probe.limbCheck();
+    const m1 = window.__probe.boneMotion();
+    await new Promise(r => setTimeout(r, 450));
+    const m2 = window.__probe.boneMotion();
     return { sp: window.__probe.state().species, joints: Object.keys(window.__probe.joints('player')).length,
       shell: s ? s.agree / (s.agree + s.opp) : 0, bad: s && s.bad, limbs: l || [],
+      cl: window.__probe.clips(), motion: m2 === null ? -1 : +(m2 - m1).toFixed(3),
       tall: window.__probe.camInfo().tall };
   }, k);
   const badLimbs = b.limbs.filter(x => !x.ok);
@@ -244,6 +248,13 @@ for (const k of roster.list) {
     `joints=${b.joints} tall=${b.tall}`);
   ok(b.shell > 0.9, `${k}: skin on the outside`,
     `${(b.shell * 100).toFixed(0)}%${b.bad && b.bad.length ? ' ' + JSON.stringify(b.bad) : ''}`);
+  if (b.cl && b.cl.mixer) {                    // a skinned GLB that brings its own animation clips
+    const want = ['attack', 'death', 'hit', 'idle', 'jump', 'run', 'walk'];
+    ok(want.every(c => b.cl.clips.includes(c)) && b.cl.now, `${k}: plays the GLB's own animations`,
+      `${b.cl.clips.length} clips, now=${b.cl.now}`);
+    ok(b.motion > 0.02, `${k}: the animations actually move the body`, `bone travel ${b.motion}`);
+    continue;
+  }
   ok(b.limbs.length >= 2 && !badLimbs.length, `${k}: legs grow into the body`,
     badLimbs.length ? JSON.stringify(badLimbs) : `${b.limbs.length} limbs`);
 }
