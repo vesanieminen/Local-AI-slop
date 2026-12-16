@@ -4,7 +4,8 @@
    phone-first tap-to-rank UI: 39 films listed, tapping ranks films in order,
    re-tapping removes, "All 39" appends the rest, a full desktop ballot really
    lands in the remote bucket and renders on the live board, every film carries
-   its linked Wikimedia poster and the thumbs actually load, the UI is themed in
+   its linked Wikimedia poster and the thumbs actually load, the voter roster
+   names every voter and reveals their full ballot on tap, the UI is themed in
    Doomsday green, mobile taps work — and zero console errors throughout.
    Cleans up by deleting the scratch bucket. Exits non-zero on any failure. */
 import { chromium } from 'playwright';
@@ -121,6 +122,15 @@ let castOk = false;
     '[...document.querySelectorAll("#podium .pth img")].filter(x => x.complete && x.naturalWidth > 0).length >= 3',
     null, { timeout: 30000 });
   ok(await page.locator('#rows .brow .pth img').count() === 39, 'desktop: every board row shows a poster');
+
+  /* ballot roster: who voted, how big their ballot was, and their full order on tap */
+  ok(await page.locator('#voters .voter').count() === 1, 'desktop: voter roster card appears on the board');
+  const vsum = (await page.locator('#voters .voter summary').innerText()).replace(/\s+/g, ' ');
+  ok(/Smoke Tester/.test(vsum) && /ranked 34/.test(vsum), 'desktop: roster names voter + ballot size', vsum.slice(0, 80));
+  ok(await page.locator('#voters .voter.you').count() === 1, 'desktop: your own ballot is tagged YOU');
+  await page.locator('#voters .voter summary').click();
+  ok(await page.locator('#voters .voter[open] .vrow').count() === 34, 'desktop: expanding a voter reveals their whole ranked ballot');
+  ok(await page.locator('#voters .voter[open] .vrow .pth img').count() === 34, 'desktop: revealed ballots carry posters');
   const topPts = await page.evaluate('window.__poll.board()[0].pts');
   ok(topPts > 0, 'desktop: leader has points', `${topPts.toFixed(1)}`);
   await page.screenshot({ path: '/tmp/opencode/mcu-poll-desktop.png' });
@@ -161,6 +171,7 @@ try {
   await page.locator('#tab-results').tap();
   await page.waitForFunction('window.__poll.votes >= 1', null, { timeout: 30000 });
   ok(await page.locator('#rows .brow').count() === 39, 'mobile: live board renders after tap');
+  ok(await page.locator('#voters .voter').count() === 1, 'mobile: voter roster renders');
   await page.screenshot({ path: '/tmp/opencode/mcu-poll-mobile.png' });
   await page.close();
 }

@@ -148,6 +148,25 @@ div.brow .sub{color:var(--dim); font-size:.8rem}
 div.brow .pts{font-weight:800; font-variant-numeric:tabular-nums; text-align:right}
 div.brow .pts small{display:block; font-weight:500; color:var(--dim); font-size:.75rem}
 div.brow.you{border-color:var(--doom-hi)}
+.vrows{display:flex;flex-direction:column;gap:8px}
+.voter{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.voter summary{
+  list-style:none;cursor:pointer;display:flex;align-items:center;gap:9px;padding:12px 14px;min-height:46px;
+  font-size:1rem;
+}
+.voter summary::-webkit-details-marker{display:none}
+.voter summary .meta{color:var(--dim);font-size:.82rem}
+.voter summary .tag-you{background:var(--doom-hi);color:#04130a;font-size:.62rem;font-weight:800;border-radius:4px;padding:2px 5px}
+.voter summary::after{content:"▾";color:var(--dim);margin-left:auto;padding-left:8px}
+.voter[open] summary::after{content:"▴"}
+.voter.you{border-color:var(--doom-hi)}
+.ballot{display:flex;flex-direction:column;gap:7px;padding:2px 14px 14px}
+.vrow{display:flex;align-items:center;gap:10px}
+.vrow .vr{flex:0 0 24px;text-align:center;color:var(--dim);font-weight:800;font-size:.85rem;font-variant-numeric:tabular-nums}
+.vrow .pth{width:26px;height:37px}
+.vrow .pth::before{font-size:11px}
+.vrow .vt{flex:1;min-width:0;font-size:.93rem;font-weight:600}
+.vrow .vy{color:var(--dim);font-size:.76rem}
 .resultsbar{display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; align-items:center}
 .resultsbar .btn.primary{min-height:46px}
 details.rules{margin-top:14px; color:var(--dim); font-size:.85rem}
@@ -211,6 +230,8 @@ footer a{color:var(--dim)}
       <button id="b-sort-med" role="tab" aria-selected="false">By median</button>
     </div>
     <div class="rows" id="rows"></div>
+    <div class="sep" id="voters-sep" hidden>how everyone voted</div>
+    <div class="vrows" id="voters"></div>
     <div class="resultsbar">
       <button class="btn primary" id="b-share">🔗 Copy poll link</button>
       <button class="btn ghost" id="b-export">Export JSON</button>
@@ -555,6 +576,48 @@ function scoreBoard(votes){
   }
   return MOVIES.map((m,i)=>({...st[i],id:i,med:median(st[i].pos)}));
 }
+function votedAgo(t){
+  const s=(Date.now()-t)/1000;
+  if(!(s>=0)||s<45)return 'just now';
+  if(s<3600)return Math.round(s/60)+' min ago';
+  if(s<86400)return Math.round(s/3600)+' h ago';
+  return Math.round(s/86400)+' days ago';
+}
+/* the ballot roster under the leaderboard; rebuilt only when the vote set
+   actually changes, so open cards stay open across the 10s auto-refresh */
+let votersSig='';
+function renderVoters(votes){
+  const sep=el('voters-sep'), host=el('voters');
+  sep.hidden=host.hidden=!votes.length;
+  sep.textContent=`how everyone voted — ${votes.length} ballot${votes.length===1?'':'s'}`;
+  const sig=votes.map(v=>v.id+':'+v.ts).join(',');
+  if(sig===votersSig)return;
+  votersSig=sig;
+  host.textContent='';
+  for(const v of [...votes].sort((a,b)=>b.ts-a.ts)){       // freshest ballots first
+    const d=document.createElement('details');
+    d.className='voter'+(v.id===myId?' you':'');
+    const s=document.createElement('summary');
+    const nm=document.createElement('b'); nm.textContent=v.name;
+    s.appendChild(nm);
+    if(v.id===myId){const tg=document.createElement('span');tg.className='tag-you';tg.textContent='YOU';s.appendChild(tg)}
+    const mt=document.createElement('span'); mt.className='meta';
+    mt.textContent=`ranked ${v.o.length} of ${N}`+(v.ts?` · ${votedAgo(v.ts)}`:'');
+    s.appendChild(mt);
+    const body=document.createElement('div'); body.className='ballot';
+    v.o.forEach((id,i)=>{
+      const m=MOVIES[id];
+      const r=document.createElement('div'); r.className='vrow';
+      const rk=document.createElement('span'); rk.className='vr'; rk.textContent=i+1;
+      const t=document.createElement('span'); t.className='vt'; t.textContent=m.t;
+      const y=document.createElement('span'); y.className='vy'; y.textContent=m.y;
+      r.append(rk,posterEl(id,m.t,120),t,y);
+      body.appendChild(r);
+    });
+    d.append(s,body);
+    host.appendChild(d);
+  }
+}
 let sortMode='pts';
 function resort(rows){
   rows.sort(sortMode==='pts'
@@ -585,6 +648,7 @@ function renderResults(){
   el('s-you').textContent=mine?`you voted as <b>${mine.name.replace(/</g,'&lt;')}</b>`:'';
   el('b-clear').hidden=!mine;
   const rows=resort(scoreBoard(votes));
+  renderVoters(votes);
   const p=el('podium'); p.textContent='';
   ['🥇','🥈','🥉'].forEach((med,k)=>{
     if(!votes.length||!rows[k])return;
