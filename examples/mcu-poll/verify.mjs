@@ -1,10 +1,11 @@
 /* MCU Movie Poll — smoke suite.   node verify.mjs
    Serves the page against a THROWAWAY textdb bucket (?poll=<fresh key>) so the
-   live poll is never touched, then drives the things that matter: 39 films
-   listed, include/exclude and ▲▼ reordering work, a full desktop vote really
-   lands in the remote bucket and renders on the live board, mobile loads with
-   tappable controls — and zero console errors throughout. Cleans up by deleting
-   the scratch bucket. Exits non-zero on any failure. */
+   live poll is never touched, then drives the things that matter for a
+   phone-first tap-to-rank UI: 39 films listed, tapping ranks films in order,
+   re-tapping removes, "All 39" appends the rest, a full desktop ballot really
+   lands in the remote bucket and renders on the live board, mobile taps work —
+   and zero console errors throughout. Cleans up by deleting the scratch bucket.
+   Exits non-zero on any failure. */
 import { chromium } from 'playwright';
 import http from 'http';
 import { readFile } from 'fs/promises';
@@ -44,6 +45,7 @@ const open = async (vp) => {
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   return page;
 };
+const rowCount = page => page.locator('#picked li.row, #unpicked li.row').count();
 
 /* ---------------- desktop: build and cast a ballot ---------------- */
 let castOk = false;
@@ -53,29 +55,33 @@ let castOk = false;
   await page.waitForFunction('window.__poll && window.__poll.ready', null, { timeout: 20000 });
 
   ok(await page.evaluate('window.__poll.movies') === 39, 'desktop: 39 films in the slate');
-  ok(await page.locator('#ballot li.row').count() === 39, 'desktop: 39 ballot rows rendered');
-  ok(await page.evaluate('window.__poll.included') === 39, 'desktop: all films included by default');
+  ok(await rowCount(page) === 39, 'desktop: 39 rows rendered');
+  ok(await page.evaluate('window.__poll.included') === 0, 'desktop: fresh visitor starts with 0 ranked');
+  ok(await page.locator('#empty').isVisible(), 'desktop: "start tapping" empty state shows');
 
-  /* ▲ on the second row swaps it with the first */
-  const b1 = await page.evaluate('window.__poll.ballot()');
-  await page.locator('#ballot li.row').nth(1).locator('.mv button').first().click();
-  const b2 = await page.evaluate('window.__poll.ballot()');
-  ok(b2[0] === b1[1] && b2[1] === b1[0] && JSON.stringify(b2.slice(2)) === JSON.stringify(b1.slice(2)),
-    'desktop: ▲ nudges a film up one slot');
+  /* tap-to-rank: first tap = #1, second tap = #2, re-tap removes */
+  await page.locator('#unpicked li[data-id="5"]').click();
+  ok(JSON.stringify(await page.evaluate('window.__poll.ballot()')) === '[5]', 'desktop: tap ranks #1');
+  ok(await page.locator('#picked li[data-id="5"]').isVisible(), 'desktop: picked film moves into the ranked stack');
+  await page.locator('#unpicked li[data-id="9"]').click();
+  ok(JSON.stringify(await page.evaluate('window.__poll.ballot()')) === '[5,9]', 'desktop: next tap ranks #2');
+  await page.locator('#picked li[data-id="5"]').click();
+  ok(JSON.stringify(await page.evaluate('window.__poll.ballot()')) === '[9]', 'desktop: re-tapping drops a pick');
 
-  /* ⇈ sends a deep row to the very top, ⇊ sends it to the very bottom */
-  const jid = +(await page.locator('#ballot li.row').nth(12).getAttribute('data-id'));
-  await page.locator(`#ballot li[data-id="${jid}"] .mv button.jump`).first().click();
-  const b3 = await page.evaluate('window.__poll.ballot()');
-  ok(b3[0] === jid && b3[1] === b2[0], 'desktop: ⇈ jumps a film to the very top');
-  await page.locator(`#ballot li[data-id="${jid}"] .mv button.jump`).last().click();
-  const b4 = await page.evaluate('window.__poll.ballot()');
-  ok(b4[b4.length - 1] === jid && b4.length === b2.length, 'desktop: ⇊ drops a film to the very bottom');
+  /* All 39 appends the rest below existing picks */
+  await page.click('#b-rankall');
+  const full = await page.evaluate('window.__poll.ballot()');
+  ok(full.length === 39 && full[0] === 9, 'desktop: All 39 ranks everything, existing picks keep their ranks',
+    `len=${full.length} first=${full[0]}`);
 
-  /* exclude five films */
-  for (let i = 0; i < 5; i++) await page.locator('#ballot li.row').nth(i).locator('.inc').uncheck();
-  ok(await page.evaluate('window.__poll.included') === 34, 'desktop: unchecking drops films from the ballot');
-  ok(await page.evaluate('window.__poll.ballot().length') === 34, 'desktop: excluded films leave the order');
+  /* drop five from the bottom to get a 34-film ballot, keeping the #1 */
+  const drop5 = full.slice(-5);
+  for (const id of drop5) await page.locator(`#picked li[data-id="${id}"]`).click();
+  ok(await page.evaluate('window.__poll.included') === 34, 'desktop: taps remove films down to 34');
+
+  /* drag handle exists on ranked rows */
+  const grip = await page.locator('#picked li .grip').first().boundingBox();
+  ok(grip && grip.height >= 40, 'desktop: drag handle is a 40px+ touch target');
 
   await page.fill('#nick', 'Smoke Tester');
   await page.click('#b-submit');
@@ -84,7 +90,7 @@ let castOk = false;
   await page.waitForFunction('window.__poll.votes >= 1', null, { timeout: 30000 });
   castOk = true;
 
-  ok(await page.locator('#rows tr').count() === 39, 'desktop: leaderboard lists every film');
+  ok(await page.locator('#rows .brow').count() === 39, 'desktop: leaderboard lists every film');
   ok(await page.locator('#podium .pcard').count() === 3, 'desktop: podium shows the top 3');
   const topPts = await page.evaluate('window.__poll.board()[0].pts');
   ok(topPts > 0, 'desktop: leader has points', `${topPts.toFixed(1)}`);
@@ -98,6 +104,7 @@ try {
   const v = doc.votes.find(v => v.name === 'Smoke Tester') || {};
   ok(doc.votes.length === 1, 'server: scratch bucket holds exactly the smoke ballot', `votes=${doc.votes.length}`);
   ok(Array.isArray(v.o) && v.o.length === 34 && new Set(v.o).size === 34, 'server: 34-film ballot stored', `len=${v.o?.length}`);
+  ok(v.o[0] === 9, 'server: ballot order preserved end-to-end', `first=${v.o[0]}`);
 } catch (e) { ok(false, 'server: scratch bucket readable', String(e).slice(0, 120)); }
 
 /* ---------------- mobile 390×844 ---------------- */
@@ -105,14 +112,17 @@ try {
   const page = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await page.goto(`http://127.0.0.1:${PORT}/?poll=${KEY}`, { waitUntil: 'load' });
   await page.waitForFunction('window.__poll && window.__poll.ready', null, { timeout: 20000 });
-  ok(await page.locator('#ballot li.row').count() === 39, 'mobile: ballot renders');
+  ok(await rowCount(page) === 39, 'mobile: rows render');
+  const row = page.locator('#unpicked li.row').first();
+  const bb = await row.boundingBox();
+  ok(bb && bb.height >= 56 && bb.width <= 390, 'mobile: full-width 56px+ tap rows', bb ? `${Math.round(bb.width)}×${Math.round(bb.height)}` : 'missing');
   const bar = await page.locator('.submitbar').boundingBox();
-  ok(bar && bar.height >= 44, 'mobile: submit bar has touch-height targets', bar ? `${Math.round(bar.width)}×${Math.round(bar.height)}` : 'missing');
-  const grip = await page.locator('#ballot .grip').first().boundingBox();
-  ok(grip && grip.height >= 40, 'mobile: drag handle is a 40px+ touch target');
+  ok(bar && bar.height >= 44, 'mobile: fixed submit bar has touch-height targets', bar ? `${Math.round(bar.width)}×${Math.round(bar.height)}` : 'missing');
+  await row.locator('.ttl').tap();
+  ok(await page.evaluate('window.__poll.included') === 1, 'mobile: tapping a row ranks it');
   await page.locator('#tab-results').tap();
   await page.waitForFunction('window.__poll.votes >= 1', null, { timeout: 30000 });
-  ok(await page.locator('#rows tr').count() === 39, 'mobile: live board renders after tap');
+  ok(await page.locator('#rows .brow').count() === 39, 'mobile: live board renders after tap');
   await page.screenshot({ path: '/tmp/opencode/mcu-poll-mobile.png' });
   await page.close();
 }
