@@ -90,11 +90,12 @@ li.row.off .pos{border-style:dashed}
 .ttl .t{font-weight:600; display:block}
 .ttl .y{color:var(--dim); font-size:.8rem}
 .ttl .badge-new{background:var(--red); color:#fff; font-size:.65rem; font-weight:800; border-radius:4px; padding:1px 5px; margin-left:6px; vertical-align:1px}
-.mv{display:flex; flex-direction:column; gap:2px}
+.mv{display:grid;grid-template-columns:auto auto;gap:3px}
 .mv button{
   appearance:none; border:1px solid var(--line); background:var(--panel2); color:var(--dim);
-  width:30px; height:24px; border-radius:6px; font-size:11px; line-height:1; cursor:pointer; padding:0;
+  width:32px; height:26px; border-radius:6px; font-size:12px; line-height:1; cursor:pointer; padding:0;
 }
+.mv button.jump{color:var(--ink); font-weight:700}
 .mv button:active{background:var(--line); color:var(--ink)}
 
 .submitbar{
@@ -179,7 +180,7 @@ footer a{color:var(--dim)}
       <button class="btn" id="b-shuffle" title="Reshuffle the starting order">Shuffle</button>
     </div>
     <p class="count"><b id="c-in">0</b> of <span id="c-all">0</span> films in your ballot · #1 on top · tap a row off if you haven't seen it</p>
-    <p class="hint">Drag the ≡ handle to reorder — or nudge a row with ▲▼. Your progress is saved in this browser.</p>
+    <p class="hint">Drag the ≡ handle to reorder — or jump a film with ⇈ ⇊, nudge it with ▲▼. Your progress is saved in this browser.</p>
     <ul class="ballot" id="ballot"></ul>
     <div class="submitbar">
       <button class="btn primary" id="b-submit">Submit my ranking 🎬</button>
@@ -378,11 +379,15 @@ function renderBallot(){
       const y=document.createElement('span'); y.className='y'; y.textContent=' '+(m.y);
       ttl.appendChild(y);
       const mv=document.createElement('span'); mv.className='mv';
+      const top=document.createElement('button'); top.textContent='⇈'; top.className='jump'; top.setAttribute('aria-label','move '+m.t+' to the very top');
+      top.addEventListener('click',()=>{order.splice(order.indexOf(i),1);order.unshift(i);renderBallot();saveDraft()});
       const up=document.createElement('button'); up.textContent='▲'; up.setAttribute('aria-label','move '+m.t+' up');
       up.addEventListener('click',()=>{const k=order.indexOf(i);if(k>0){[order[k-1],order[k]]=[order[k],order[k-1]];renderBallot();saveDraft()}});
+      const bot=document.createElement('button'); bot.textContent='⇊'; bot.className='jump'; bot.setAttribute('aria-label','move '+m.t+' to the very bottom');
+      bot.addEventListener('click',()=>{order.splice(order.indexOf(i),1);order.push(i);renderBallot();saveDraft()});
       const dn=document.createElement('button'); dn.textContent='▼'; dn.setAttribute('aria-label','move '+m.t+' down');
       dn.addEventListener('click',()=>{const k=order.indexOf(i);if(k<N-1){[order[k+1],order[k]]=[order[k],order[k+1]];renderBallot();saveDraft()}});
-      mv.append(up,dn);
+      mv.append(top,up,bot,dn);
       li.append(g,pos,cb,ttl,mv);
       ul.appendChild(li);
     }
