@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MCU Movie Poll — rank every Marvel movie, see the live scoreboard</title>
-<meta name="description" content="Tap the MCU films you love in order — #1 first — and watch the live leaderboard merge you and your friends' ballots in real time. Iron Man (2008) through Avengers: Doomsday (2026).">
+<meta name="description" content="Tap the MCU films you love in order — #1 first — and watch the live leaderboard merge you and your friends' ballots in real time. Iron Man (2008) through Avengers: Doomsday (2026), every film with its poster.">
 <meta property="og:title" content="MCU Movie Poll — rank all 39 films">
 <meta property="og:description" content="Tap your #1, then #2, then #3… The live board merges everyone's rankings with points and median.">
 <meta property="og:image" content="https://vesanieminen.github.io/Local-AI-slop/examples/mcu-poll/screenshot.jpg">
@@ -12,31 +12,35 @@
 <link rel="icon" type="image/png" href="favicon.png">
 <style>
 :root{
-  --bg:#0c0e13; --panel:#151923; --panel2:#1b2130; --line:#2a3245;
-  --ink:#e8ebf2; --dim:#98a2b8; --red:#e62429; --gold:#f5b62e; --silver:#c6ccd8; --bronze:#c8815a;
-  --ok:#3ecf8e; --rowh:62px;
+  /* palette from Avengers: Doomsday — cloak-green darks, Doomsday green with a brighter glow,
+     and the torchlight/silver/bronze of Doom's hall for the podium */
+  --bg:#0a0f0c; --panel:#121a14; --panel2:#17231a; --line:#26382b;
+  --ink:#e9f2ea; --dim:#94a896;
+  --doom:#1d761c; --doom-hi:#43d646; --doom-glow:rgba(67,214,70,.35);
+  --gold:#c9922e; --silver:#c9cfc4; --bronze:#b07d37;
+  --err:#e62429; --ok:#3ecf8e; --rowh:62px;
 }
 *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
 html{color-scheme:dark}
 body{
-  margin:0; background:radial-gradient(1200px 500px at 50% -180px,#1a2033 0%,var(--bg) 62%);
+  margin:0; background:radial-gradient(1200px 500px at 50% -180px,#112916 0%,var(--bg) 62%);
   color:var(--ink); font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   min-height:100dvh;
 }
 a{color:inherit}
 header{
-  position:sticky; top:0; z-index:40; background:rgba(12,14,19,.92); backdrop-filter:blur(8px);
+  position:sticky; top:0; z-index:40; background:rgba(10,15,12,.92); backdrop-filter:blur(8px);
   border-bottom:1px solid var(--line); padding:calc(8px + env(safe-area-inset-top)) 14px 8px;
 }
 .hdr{max-width:880px; margin:0 auto; display:flex; align-items:center; gap:12px}
 .brand{font-weight:800; font-size:1.05rem; letter-spacing:.02em; display:flex; align-items:center; gap:9px}
-.brand .mark{background:var(--red); color:#fff; border-radius:6px; padding:2px 7px; font-size:.85rem}
+.brand .mark{background:var(--doom); color:#fff; border-radius:6px; padding:2px 7px; font-size:.85rem; text-shadow:0 0 6px rgba(255,255,255,.35)}
 .tabs{margin-left:auto; display:flex; gap:4px; background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:4px}
 .tabs button{
   appearance:none; border:0; border-radius:999px; padding:9px 16px; font:inherit; font-weight:700; font-size:.95rem;
   background:transparent; color:var(--dim); cursor:pointer; min-height:42px;
 }
-.tabs button[aria-selected="true"]{background:var(--red); color:#fff}
+.tabs button[aria-selected="true"]{background:var(--doom); color:#fff; box-shadow:0 0 14px var(--doom-glow)}
 main{max-width:880px; margin:0 auto; padding:14px 14px calc(96px + env(safe-area-inset-bottom))}
 
 /* ---------------- vote ---------------- */
@@ -49,14 +53,14 @@ main{max-width:880px; margin:0 auto; padding:14px 14px calc(96px + env(safe-area
   flex:1; min-width:0; background:var(--panel); border:1px solid var(--line); color:var(--ink);
   border-radius:10px; padding:11px 12px; font:inherit;
 }
-.setup input[type=text]:focus{outline:2px solid var(--red); outline-offset:-1px}
+.setup input[type=text]:focus{outline:2px solid var(--doom-hi); outline-offset:-1px}
 .btn{
   appearance:none; border:1px solid var(--line); background:var(--panel); color:var(--ink);
   border-radius:10px; padding:10px 14px; font:inherit; font-weight:600; cursor:pointer; min-height:42px;
 }
 .btn:active{border-color:var(--dim)}
 .btn.small{font-size:.85rem; padding:10px 11px; color:var(--dim)}
-.btn.primary{background:var(--red); border-color:var(--red); color:#fff}
+.btn.primary{background:var(--doom); border-color:var(--doom); color:#fff; box-shadow:0 0 18px var(--doom-glow)}
 .btn.primary:disabled{opacity:.45; cursor:wait}
 .btn.ghost{background:transparent; color:var(--dim)}
 
@@ -75,18 +79,26 @@ li.row.off{opacity:.5}
 }
 li.row.off .grip{visibility:hidden; pointer-events:none}
 .grip:active{cursor:grabbing; background:var(--panel2)}
-li.row.drag{box-shadow:0 12px 32px rgba(0,0,0,.6); background:var(--panel2); border-color:var(--red); opacity:1 !important; cursor:grabbing}
+li.row.drag{box-shadow:0 12px 32px rgba(0,0,0,.6),0 0 0 1px var(--doom-hi); background:var(--panel2); border-color:var(--doom-hi); opacity:1 !important; cursor:grabbing}
 .no-select{user-select:none}
 .pos{
   flex:0 0 38px; height:38px; border-radius:10px; display:flex; align-items:center; justify-content:center;
   font-weight:800; font-size:1.05rem; background:var(--panel2); color:var(--dim); border:1px solid var(--line);
 }
-li.row:not(.off) .pos{background:var(--red); color:#fff; border-color:var(--red)}
+li.row:not(.off) .pos{background:var(--doom); color:#fff; border-color:var(--doom); text-shadow:0 0 8px rgba(255,255,255,.4); box-shadow:0 0 10px var(--doom-glow)}
 li.row.off .pos{border-style:dashed; font-size:14px}
 .ttl{flex:1; min-width:0}
 .ttl .t{font-weight:600; display:block}
 .ttl .y{color:var(--dim); font-size:.82rem}
-.ttl .badge-new{background:var(--red); color:#fff; font-size:.62rem; font-weight:800; border-radius:4px; padding:1px 5px; margin-left:6px; vertical-align:1px}
+.pth{
+  position:relative; flex:0 0 40px; width:40px; height:56px; border-radius:7px; overflow:hidden;
+  background:linear-gradient(160deg,#20361f,#0e1a10 75%); border:1px solid var(--line);
+  display:flex; align-items:center; justify-content:center;
+}
+.pth::before{content:"\1F3AC"; font-size:15px; opacity:.5}
+.pth img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block}
+li.row.off .pth img{opacity:.55}
+.ttl .badge-new{background:var(--doom-hi); color:#04130a; font-size:.62rem; font-weight:800; border-radius:4px; padding:1px 5px; margin-left:6px; vertical-align:1px}
 .empty{
   text-align:center; color:var(--dim); padding:26px 16px; border:2px dashed var(--line); border-radius:14px;
   margin-bottom:8px; font-size:1rem;
@@ -96,7 +108,7 @@ li.row.off .pos{border-style:dashed; font-size:14px}
 .sep::after{content:""; flex:1; border-top:1px solid var(--line)}
 
 .submitbar{
-  position:fixed; left:0; right:0; bottom:0; z-index:45; background:rgba(12,14,19,.94); backdrop-filter:blur(10px);
+  position:fixed; left:0; right:0; bottom:0; z-index:45; background:rgba(10,15,12,.94); backdrop-filter:blur(10px);
   border-top:1px solid var(--line); padding:10px 14px calc(10px + env(safe-area-inset-bottom));
 }
 .submitbar .inner{max-width:880px; margin:0 auto; display:flex; gap:12px; align-items:center}
@@ -114,6 +126,7 @@ li.row.off .pos{border-style:dashed; font-size:14px}
   display:flex; align-items:center; gap:12px;
 }
 .pcard .medal{font-size:1.6rem}
+.pcard .pth{width:46px; height:62px}
 .pcard .who{flex:1; min-width:0}
 .pcard .t{font-weight:800; display:block}
 .pcard .y{color:var(--dim); font-size:.8rem}
@@ -128,13 +141,14 @@ li.row.off .pos{border-style:dashed; font-size:14px}
 div.rows{display:flex; flex-direction:column; gap:6px}
 div.brow{display:flex; align-items:center; gap:12px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:8px 14px 8px 8px}
 div.brow .brank{flex:0 0 42px; height:42px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:1rem; background:var(--panel2); color:var(--dim)}
+div.brow .pth{width:40px; height:56px}
 div.brow.m1 .brank{color:var(--gold)} div.brow.m2 .brank{color:var(--silver)} div.brow.m3 .brank{color:var(--bronze)}
 div.brow .film{flex:1; min-width:0}
 div.brow .t{font-weight:600; display:block}
 div.brow .sub{color:var(--dim); font-size:.8rem}
 div.brow .pts{font-weight:800; font-variant-numeric:tabular-nums; text-align:right}
 div.brow .pts small{display:block; font-weight:500; color:var(--dim); font-size:.75rem}
-div.brow.you{border-color:var(--red)}
+div.brow.you{border-color:var(--doom-hi)}
 .resultsbar{display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; align-items:center}
 .resultsbar .btn.primary{min-height:46px}
 details.rules{margin-top:14px; color:var(--dim); font-size:.85rem}
@@ -149,12 +163,13 @@ footer a{color:var(--dim)}
   box-shadow:0 10px 30px rgba(0,0,0,.5); opacity:0; pointer-events:none; transition:.25s; z-index:80; max-width:92vw;
 }
 #toast.show{opacity:1; transform:translate(-50%,0)}
-#toast.err{border-color:var(--red)}
+#toast.err{border-color:var(--err)}
 
 [hidden]{display:none !important}
 @media (min-width:640px){
   .podium{flex-direction:row}
   .pcard{flex-direction:column; text-align:center; gap:6px; flex:1}
+  .pcard .pth{width:66px; height:90px}
 }
 </style>
 </head>
@@ -248,6 +263,61 @@ const MOVIES=[
  {t:'Avengers: Doomsday',y:2026,p:6,n:1},
 ];
 const N=MOVIES.length, MAXPTS=N-1;
+
+/* ---------------------------------------------------------------- posters */
+/* official film posters hosted on Wikimedia (fair-use lead images), served through
+   the thumb CDN; thumb widths other than these sizes get rejected by the CDN */
+const CDN='https://thumb.wikimedia.org/';
+const POSTERS=[
+ 'wikipedia/en/thumb/0/02/Iron_Man_%282008_film%29_poster.jpg',
+ 'wikipedia/en/thumb/f/f0/The_Incredible_Hulk_%28film%29_poster.jpg',
+ 'wikipedia/en/thumb/e/ed/Iron_Man_2_poster.jpg',
+ 'wikipedia/en/thumb/9/95/Thor_%28film%29_poster.jpg',
+ 'wikipedia/en/thumb/3/37/Captain_America_The_First_Avenger_poster.jpg',
+ 'wikipedia/en/thumb/8/8a/The_Avengers_%282012_film%29_poster.jpg',
+ 'wikipedia/en/thumb/1/19/Iron_Man_3_poster.jpg',
+ 'wikipedia/en/thumb/7/7f/Thor_The_Dark_World_poster.jpg',
+ 'wikipedia/en/thumb/9/9e/Captain_America_The_Winter_Soldier_poster.jpg',
+ 'wikipedia/en/thumb/3/33/Guardians_of_the_Galaxy_%28film%29_poster.jpg',
+ 'wikipedia/en/thumb/f/ff/Avengers_Age_of_Ultron_poster.jpg',
+ 'wikipedia/en/thumb/1/12/Ant-Man_%28film%29_poster.jpg',
+ 'wikipedia/en/thumb/5/53/Captain_America_Civil_War_poster.jpg',
+ 'wikipedia/en/thumb/a/a1/Doctor_Strange_%282016_film%29_poster.jpg',
+ 'wikipedia/en/thumb/3/32/Guardians_of_the_Galaxy_Vol._2_poster.jpg',
+ 'wikipedia/en/thumb/f/f9/Spider-Man_Homecoming_poster.jpg',
+ 'wikipedia/en/thumb/7/7d/Thor_Ragnarok_poster.jpg',
+ 'wikipedia/en/thumb/d/d6/Black_Panther_%28film%29_poster.jpg',
+ 'wikipedia/en/thumb/4/4d/Avengers_Infinity_War_poster.jpg',
+ 'wikipedia/en/thumb/2/2c/Ant-Man_and_the_Wasp_poster.jpg',
+ 'wikipedia/en/thumb/4/4e/Captain_Marvel_%28film%29_poster.jpg',
+ 'wikipedia/en/thumb/0/0d/Avengers_Endgame_poster.jpg',
+ 'wikipedia/en/thumb/b/bd/Spider-Man_Far_From_Home_poster.jpg',
+ 'wikipedia/en/thumb/e/e9/Black_Widow_%282021_film%29_poster.jpg',
+ 'wikipedia/en/thumb/7/74/Shang-Chi_and_the_Legend_of_the_Ten_Rings_poster.jpeg',
+ 'wikipedia/en/thumb/9/9b/Eternals_%28film%29_poster.jpeg',
+ 'wikipedia/en/thumb/0/00/Spider-Man_No_Way_Home_poster.jpg',
+ 'wikipedia/en/thumb/1/17/Doctor_Strange_in_the_Multiverse_of_Madness_poster.jpg',
+ 'wikipedia/en/thumb/8/88/Thor_Love_and_Thunder_poster.jpeg',
+ 'wikipedia/en/thumb/3/3b/Black_Panther_Wakanda_Forever_poster.jpg',
+ 'wikipedia/en/thumb/3/30/Ant-Man_and_the_Wasp_Quantumania_poster.jpg',
+ 'wikipedia/en/thumb/7/74/Guardians_of_the_Galaxy_Vol._3_poster.jpg',
+ 'wikipedia/en/thumb/7/7a/The_Marvels_poster.jpg',
+ 'wikipedia/en/thumb/4/4c/Deadpool_%26_Wolverine_poster.jpg',
+ 'wikipedia/en/thumb/a/a4/Captain_America_Brave_New_World_poster.jpg',
+ 'wikipedia/en/thumb/9/90/Thunderbolts%2A_poster.jpg',
+ 'wikipedia/en/thumb/1/13/The_Fantastic_Four_First_Steps_poster.jpg',
+ 'wikipedia/en/thumb/9/9a/Spider-Man_Brand_New_Day_poster.jpg',
+ 'wikipedia/en/thumb/e/ee/Avengers_Doomsday_poster.jpg',
+];
+function posterEl(i,alt,w){
+  const s=document.createElement('span'); s.className='pth';
+  const im=document.createElement('img');
+  im.src=CDN+POSTERS[i]+'/'+w+'px-'+POSTERS[i].split('/').pop();
+  im.alt=alt+' poster'; im.loading='lazy'; im.decoding='async';
+  im.onerror=()=>im.remove();                      // dead CDN node → keep the 🎬 placeholder, never a broken icon
+  s.appendChild(im);
+  return s;
+}
 
 /* ------------------------------------------------------------------- config */
 const params=new URLSearchParams(location.search);
@@ -372,7 +442,7 @@ function rowFor(i){
   if(m.n){const nb=document.createElement('span');nb.className='badge-new';nb.textContent='NEW';ttl.appendChild(nb)}
   const y=document.createElement('span'); y.className='y'; y.textContent=' '+m.y;
   ttl.appendChild(y);
-  li.append(g,pos,ttl);
+  li.append(g,pos,posterEl(i,m.t,120),ttl);
   li.addEventListener('click',()=>{if(suppressTap)return; toggle(i)});
   rowEls.set(i,li);
   return li;
@@ -527,7 +597,7 @@ function renderResults(){
     const y=document.createElement('span'); y.className='y'; y.textContent=m.y;
     who.append(t,y);
     const pts=document.createElement('span'); pts.className='pts'; pts.textContent=rows[k].pts.toFixed(0)+' pts';
-    c.append(md,who,pts);
+    c.append(md,posterEl(rows[k].id,m.t,250),who,pts);
     p.appendChild(c);
   });
   const host=el('rows'); host.textContent='';
@@ -554,7 +624,7 @@ function renderResults(){
     sub.textContent=bits.join(' · ');
     f.append(t,sub);
     const pts=document.createElement('span'); pts.className='pts'; pts.textContent=r.pts.toFixed(1);
-    row.append(rk,f,pts);
+    row.append(rk,posterEl(r.id,m.t,120),f,pts);
     host.appendChild(row);
   });
 }
@@ -627,7 +697,7 @@ renderBallot();
 loadDoc().then(doc=>{lastDoc=doc;lastFetch=Date.now();if(!el('view-results').hidden)renderResults()}).catch(()=>{});
 if(location.hash==='#results')showTab('results');
 window.__poll={
-  ready:true,key:KEY,movies:N,
+  ready:true,key:KEY,movies:N,posters:POSTERS.length,
   get included(){return inc.size},
   get votes(){return lastDoc?lastDoc.votes.length:-1},
   board:()=>scoreBoard(lastDoc?lastDoc.votes:[]).map(r=>({id:r.id,pts:+r.pts.toFixed(2)})),
