@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MCU Movie Poll — rank every Marvel movie, see the live scoreboard</title>
+<meta name="description" content="Drag all 39 MCU films into your personal ranking — Iron Man (2008) through Avengers: Doomsday (2026) — and watch the live leaderboard merge you and your friends' ballots in real time.">
+<meta property="og:title" content="MCU Movie Poll — rank all 39 films">
+<meta property="og:description" content="Drag-to-rank every MCU movie. Points + median across everyone's ballots, live.">
+<meta property="og:image" content="https://vesanieminen.github.io/Local-AI-slop/examples/mcu-poll/screenshot.png">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
+<style>
+:root{
+  --bg:#0c0e13; --panel:#151923; --panel2:#1b2130; --line:#2a3245;
+  --ink:#e8ebf2; --dim:#98a2b8; --red:#e62429; --gold:#f5b62e; --silver:#c6ccd8; --bronze:#c8815a;
+  --ok:#3ecf8e;
+  --p1:#4f8cff; --p2:#37b3a8; --p3:#a06bea; --p4:#e8a13c; --p5:#e85c8a; --p6:#e62429;
+  --rowh:56px;
+}
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+html{color-scheme:dark}
+body{
+  margin:0; background:radial-gradient(1200px 500px at 50% -180px,#1a2033 0%,var(--bg) 62%);
+  color:var(--ink); font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  min-height:100vh;
+}
+a{color:inherit}
+header{
+  position:sticky; top:0; z-index:40; background:rgba(12,14,19,.92); backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--line); padding:calc(10px + env(safe-area-inset-top)) 16px 10px;
+}
+.hdr{max-width:960px; margin:0 auto; display:flex; align-items:center; gap:14px; flex-wrap:wrap}
+.brand{display:flex; align-items:center; gap:10px; font-weight:800; font-size:1.15rem; letter-spacing:.02em}
+.brand .mark{background:var(--red); color:#fff; border-radius:6px; padding:2px 8px; font-size:.95rem}
+.tabs{margin-left:auto; display:flex; gap:6px; background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:4px}
+.tabs button{
+  appearance:none; border:0; border-radius:999px; padding:8px 18px; font:inherit; font-weight:700;
+  background:transparent; color:var(--dim); cursor:pointer; min-height:40px;
+}
+.tabs button[aria-selected="true"]{background:var(--red); color:#fff}
+main{max-width:960px; margin:0 auto; padding:18px 16px calc(24px + env(safe-area-inset-bottom))}
+
+/* ---------- controls ---------- */
+.controls{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:14px}
+.controls input[type=text]{
+  flex:1 1 220px; min-width:0; background:var(--panel); border:1px solid var(--line); color:var(--ink);
+  border-radius:10px; padding:10px 12px; font:inherit;
+}
+.controls input[type=text]:focus{outline:2px solid var(--red); outline-offset:-1px}
+.btn{
+  appearance:none; border:1px solid var(--line); background:var(--panel); color:var(--ink);
+  border-radius:10px; padding:9px 14px; font:inherit; font-weight:600; cursor:pointer; min-height:40px;
+}
+.btn:hover{border-color:var(--dim)}
+.btn.primary{background:var(--red); border-color:var(--red); color:#fff}
+.btn.primary:disabled{opacity:.5; cursor:wait}
+.btn.ghost{background:transparent; color:var(--dim)}
+.count{color:var(--dim); font-size:.9rem; margin:0 2px 12px}
+.count b{color:var(--ink)}
+.hint{color:var(--dim); font-size:.85rem; margin:0 0 12px}
+
+/* ---------- ballot list ---------- */
+ul.ballot{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px}
+li.row{
+  display:flex; align-items:center; gap:10px; background:var(--panel); border:1px solid var(--line);
+  border-left:4px solid var(--dim); border-radius:10px; min-height:var(--rowh); padding:6px 10px;
+  transition:background .15s, opacity .15s;
+}
+li.row[data-p="1"]{border-left-color:var(--p1)} li.row[data-p="2"]{border-left-color:var(--p2)}
+li.row[data-p="3"]{border-left-color:var(--p3)} li.row[data-p="4"]{border-left-color:var(--p4)}
+li.row[data-p="5"]{border-left-color:var(--p5)} li.row[data-p="6"]{border-left-color:var(--p6)}
+li.row.off{opacity:.38}
+.grip{
+  cursor:grab; touch-action:none; width:34px; height:44px; flex:0 0 34px; border-radius:8px;
+  display:flex; align-items:center; justify-content:center; color:var(--dim); font-size:20px;
+  background:transparent; border:0; user-select:none;
+}
+.grip:active{cursor:grabbing; background:var(--panel2)}
+li.row.drag{box-shadow:0 12px 32px rgba(0,0,0,.6); background:var(--panel2); border-color:var(--red); opacity:1 !important}
+.no-select{user-select:none}
+.pos{
+  flex:0 0 30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+  font-weight:800; font-size:.9rem; background:var(--panel2); color:var(--dim); border:1px solid var(--line);
+}
+li.row:not(.off) .pos{background:var(--red); color:#fff; border-color:var(--red)}
+li.row.off .pos{border-style:dashed}
+.inc{width:22px; height:22px; flex:0 0 22px; accent-color:var(--red); cursor:pointer}
+.ttl{flex:1; min-width:0}
+.ttl .t{font-weight:600; display:block}
+.ttl .y{color:var(--dim); font-size:.8rem}
+.ttl .badge-new{background:var(--red); color:#fff; font-size:.65rem; font-weight:800; border-radius:4px; padding:1px 5px; margin-left:6px; vertical-align:1px}
+.mv{display:flex; flex-direction:column; gap:2px}
+.mv button{
+  appearance:none; border:1px solid var(--line); background:var(--panel2); color:var(--dim);
+  width:30px; height:24px; border-radius:6px; font-size:11px; line-height:1; cursor:pointer; padding:0;
+}
+.mv button:active{background:var(--line); color:var(--ink)}
+
+.submitbar{
+  display:flex; gap:12px; align-items:center; margin-top:18px; padding:14px;
+  background:var(--panel); border:1px solid var(--line); border-radius:12px;
+}
+.submitbar .btn.primary{flex:1; min-height:48px; font-size:1.05rem}
+.submitbar .state{color:var(--dim); font-size:.9rem}
+
+/* ---------- results ---------- */
+.summary{display:flex; flex-wrap:wrap; gap:10px 18px; align-items:baseline; margin-bottom:14px; color:var(--dim); font-size:.9rem}
+.summary b{color:var(--ink)}
+.dot{display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--ok); margin-right:6px}
+.dot.stale{background:var(--gold)}
+.podium{display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:18px}
+.pcard{
+  background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 12px; text-align:center;
+  display:flex; flex-direction:column; gap:4px; justify-content:center; min-height:120px;
+}
+.pcard .medal{font-size:1.7rem}
+.pcard .t{font-weight:800; line-height:1.2}
+.pcard .y{color:var(--dim); font-size:.8rem}
+.pcard .pts{font-weight:800; color:var(--gold); font-size:1.15rem}
+.pcard.m1{border-color:var(--gold)} .pcard.m2{border-color:var(--silver)} .pcard.m3{border-color:var(--bronze)}
+table.board{width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden}
+table.board th,table.board td{padding:10px 8px; text-align:left; border-bottom:1px solid var(--line)}
+table.board th{
+  color:var(--dim); font-size:.78rem; text-transform:uppercase; letter-spacing:.06em; cursor:pointer;
+  user-select:none; white-space:nowrap; background:var(--panel2);
+}
+table.board th.num,table.board td.num{text-align:right; font-variant-numeric:tabular-nums}
+table.board tr:last-child td{border-bottom:0}
+table.board td.rank{font-weight:800; width:2.4em; color:var(--dim)}
+table.board td.rank.m1{color:var(--gold)} table.board td.rank.m2{color:var(--silver)} table.board td.rank.m3{color:var(--bronze)}
+table.board td.film .t{font-weight:600}
+table.board td.film .sub{color:var(--dim); font-size:.8rem}
+table.board tr.you td{background:rgba(230,36,41,.12)}
+.resultsbar{display:flex; flex-wrap:wrap; gap:10px; margin-top:16px}
+details.rules{margin-top:18px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 16px; color:var(--dim)}
+details.rules summary{cursor:pointer; font-weight:700; color:var(--ink)}
+
+footer{max-width:960px; margin:26px auto 0; padding:0 16px calc(20px + env(safe-area-inset-bottom)); color:var(--dim); font-size:.8rem}
+footer a{color:var(--dim)}
+
+#toast{
+  position:fixed; left:50%; bottom:calc(20px + env(safe-area-inset-bottom)); transform:translate(-50%,20px);
+  background:var(--panel2); border:1px solid var(--line); color:var(--ink); padding:12px 20px; border-radius:12px;
+  box-shadow:0 10px 30px rgba(0,0,0,.5); opacity:0; pointer-events:none; transition:.25s; z-index:80; max-width:92vw;
+}
+#toast.show{opacity:1; transform:translate(-50%,0)}
+#toast.err{border-color:var(--red)}
+
+[hidden]{display:none !important}
+@media (max-width:640px){
+  .podium{grid-template-columns:1fr; gap:8px}
+  .pcard{flex-direction:row; align-items:center; gap:12px; min-height:0; text-align:left; padding:12px}
+  .pcard .pts{margin-left:auto}
+  table.board .hide-s{display:none}
+  .hdr{gap:10px}
+  .tabs{margin-left:0}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="hdr">
+    <div class="brand"><span class="mark">MARVEL</span> MCU MOVIE POLL</div>
+    <div class="tabs" role="tablist">
+      <button id="tab-vote" role="tab" aria-selected="true">🗳 Vote</button>
+      <button id="tab-results" role="tab" aria-selected="false">🏆 Live results</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- ============ VOTE ============ -->
+  <section id="view-vote" role="tabpanel">
+    <div class="controls">
+      <input type="text" id="nick" maxlength="40" placeholder="Your name (shown on the board)" autocomplete="nickname">
+      <button class="btn" id="b-all" title="Include every film">All</button>
+      <button class="btn" id="b-none" title="Empty the ballot">None</button>
+      <button class="btn" id="b-shuffle" title="Reshuffle the starting order">Shuffle</button>
+    </div>
+    <p class="count"><b id="c-in">0</b> of <span id="c-all">0</span> films in your ballot · #1 on top · tap a row off if you haven't seen it</p>
+    <p class="hint">Drag the ≡ handle to reorder — or nudge a row with ▲▼. Your progress is saved in this browser.</p>
+    <ul class="ballot" id="ballot"></ul>
+    <div class="submitbar">
+      <button class="btn primary" id="b-submit">Submit my ranking 🎬</button>
+      <span class="state" id="submit-state"></span>
+    </div>
+  </section>
+
+  <!-- ============ RESULTS ============ -->
+  <section id="view-results" role="tabpanel" hidden>
+    <div class="summary">
+      <span><span class="dot" id="dot"></span><b id="s-votes">0</b> ballots cast</span>
+      <span>updated <b id="s-age">—</b></span>
+      <span id="s-you"></span>
+    </div>
+    <div class="podium" id="podium"></div>
+    <table class="board" id="board">
+      <thead>
+        <tr>
+          <th class="num" id="th-rank">#</th>
+          <th id="th-film">Film</th>
+          <th class="num" id="th-pts" title="Sum of points from every ballot">Pts</th>
+          <th class="num" id="th-med" title="Median rank across ballots that include the film">Median</th>
+          <th class="num hide-s" id="th-n" title="Ballots that include this film">By</th>
+          <th class="num hide-s" id="th-firsts" title="Number-one spots">1st</th>
+          <th class="num" id="th-you" title="Where your own ballot puts it">Yours</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="resultsbar">
+      <button class="btn" id="b-refresh">↻ Refresh</button>
+      <button class="btn" id="b-share">🔗 Copy link</button>
+      <button class="btn" id="b-export">💾 Export JSON</button>
+      <button class="btn ghost" id="b-clear" hidden>Remove my vote</button>
+    </div>
+    <details class="rules">
+      <summary>How the scoreboard works</summary>
+      <p>Each ballot spreads <b>38 → 0 points</b> in equal steps across the films you ranked — your #1 always
+      gets 38 and your last pick 0, no matter how many films you included. The board sums the points.
+      <b>Median</b> is the middle rank of everyone who ranked that film (a health check against ballot stuffing),
+      <b>By</b> counts ballots that include it and <b>1st</b> counts number-one picks. Click a column header to re-sort.</p>
+      <p>Ballots live in one shared <a href="https://textdb.online" rel="noopener">textdb.online</a> bucket
+      (reads unlimited, writes capped 500/day/IP). The bucket renews itself with activity; export a backup any time.</p>
+    </details>
+  </section>
+</main>
+
+<footer>
+  Part of <a href="../../">the Local-AI-slop hub</a> — one HTML file, no build, no libraries.
+  <span id="foot-key"></span>
+</footer>
+
+<div id="toast" role="status"></div>
+
+<script>
+'use strict';
+/* ------------------------------------------------------------------ movies */
+const MOVIES=[
+ {t:'Iron Man',y:2008,p:1},{t:'The Incredible Hulk',y:2008,p:1},{t:'Iron Man 2',y:2010,p:1},
+ {t:'Thor',y:2011,p:1},{t:'Captain America: The First Avenger',y:2011,p:1},{t:'The Avengers',y:2012,p:1},
+ {t:'Iron Man 3',y:2013,p:2},{t:'Thor: The Dark World',y:2013,p:2},{t:'Captain America: The Winter Soldier',y:2014,p:2},
+ {t:'Guardians of the Galaxy',y:2014,p:2},{t:'Avengers: Age of Ultron',y:2015,p:2},{t:'Ant-Man',y:2015,p:2},
+ {t:'Captain America: Civil War',y:2016,p:3},{t:'Doctor Strange',y:2016,p:3},{t:'Guardians of the Galaxy Vol. 2',y:2017,p:3},
+ {t:'Spider-Man: Homecoming',y:2017,p:3},{t:'Thor: Ragnarok',y:2017,p:3},{t:'Black Panther',y:2018,p:3},
+ {t:'Avengers: Infinity War',y:2018,p:3},{t:'Ant-Man and the Wasp',y:2018,p:3},{t:'Captain Marvel',y:2019,p:3},
+ {t:'Avengers: Endgame',y:2019,p:3},{t:'Spider-Man: Far From Home',y:2019,p:3},
+ {t:'Black Widow',y:2021,p:4},{t:'Shang-Chi and the Legend of the Ten Rings',y:2021,p:4},{t:'Eternals',y:2021,p:4},
+ {t:'Spider-Man: No Way Home',y:2021,p:4},{t:'Doctor Strange in the Multiverse of Madness',y:2022,p:4},
+ {t:'Thor: Love and Thunder',y:2022,p:4},{t:'Black Panther: Wakanda Forever',y:2022,p:4},
+ {t:'Ant-Man and the Wasp: Quantumania',y:2023,p:5},{t:'Guardians of the Galaxy Vol. 3',y:2023,p:5},{t:'The Marvels',y:2023,p:5},
+ {t:'Deadpool & Wolverine',y:2024,p:5},{t:'Captain America: Brave New World',y:2025,p:5},{t:'Thunderbolts*',y:2025,p:5},
+ {t:'The Fantastic Four: First Steps',y:2025,p:6},{t:'Spider-Man: Brand New Day',y:2026,p:6},
+ {t:'Avengers: Doomsday',y:2026,p:6,n:1},
+];
+const N=MOVIES.length, MAXPTS=N-1;
+
+/* ------------------------------------------------------------------- config */
+const params=new URLSearchParams(location.search);
+// ?poll=<key> retargets the whole page at another bucket (backup rotation, CI smoke tests)
+const KEY=params.get('poll')||'mcuranknl7h5u5kjhmsf6t9qrv5z5';
+const READ='https://textdb.online/'+KEY;
+const UPDATE='https://textdb.online/update';   // no trailing slash — it would 301 the POST
+const VOTE_CAP=600, VALUE_CAP=190000;          // textdb hard-limits values at 200k chars
+
+/* ----------------------------------------------------------------- local state */
+const LS={id:'mcu-poll-id',draft:'mcu-poll-draft',vote:'mcu-poll-mine'};
+const rand8=()=>crypto.getRandomValues(new Uint8Array(4)).reduce((a,b)=>a*256+b,0).toString(16).padStart(8,'0');
+let myId=localStorage.getItem(LS.id);
+if(!myId||!/^[0-9a-f]{8}$/.test(myId)){myId=rand8();localStorage.setItem(LS.id,myId);}
+function loadJson(k){try{const r=localStorage.getItem(k);return r?JSON.parse(r):null}catch(e){return null}}
+function saveJson(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+
+let myVote=loadJson(LS.vote);                       // {id,name,ts,o} last ballot I cast
+let order=MOVIES.map((_,i)=>i);                     // list order (all films)
+let inc=new Set(order);                             // included in my ballot
+const d=loadJson(LS.draft);
+if(d&&Array.isArray(d.order)&&d.order.length===N&&new Set(d.order).size===N){
+  order=d.order; inc=new Set((Array.isArray(d.inc)?d.inc:order).filter(x=>Number.isInteger(x)&&x>=0&&x<N));
+}
+let draftT; const saveDraft=()=>{clearTimeout(draftT);draftT=setTimeout(()=>saveJson(LS.draft,{order,inc:[...inc],nick:el('nick').value}),120)};
+
+/* ---------------------------------------------------------------------- api */
+async function fetchText(url,opts,tries=3){
+  for(let i=0;i<tries;i++){
+    try{
+      const r=await fetch(url,{cache:'no-store',...opts});
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      return await r.text();
+    }catch(e){ if(i===tries-1)throw e; await new Promise(r=>setTimeout(r,700*(i+1))); }
+  }
+}
+async function loadDoc(){
+  const txt=await fetchText(READ+'?ts='+Date.now());
+  let raw=null; try{raw=JSON.parse(txt)}catch(e){}
+  return cleanDoc(raw);
+}
+function cleanDoc(raw){                       // shape-validate + sanitize whatever the bucket returns
+  const out=[],seen=new Set();
+  if(raw&&Array.isArray(raw.votes))for(const v of raw.votes){
+    if(!v||typeof v!=='object')continue;
+    const o=[...new Set((Array.isArray(v.o)?v.o:[]).filter(x=>Number.isInteger(x)&&x>=0&&x<N))].slice(0,N);
+    if(o.length<2)continue;
+    const id=typeof v.id==='string'&&/^[0-9a-f]{4,16}$/.test(v.id)?v.id:'x'+Math.abs(v.ts||0).toString(16);
+    if(seen.has(id))continue; seen.add(id);
+    out.push({id,name:typeof v.name==='string'?v.name.trim().slice(0,40)||'Anonymous':'Anonymous',
+              ts:Number.isInteger(v.ts)?v.ts:0,o});
+  }
+  out.sort((a,b)=>a.ts-b.ts);
+  return {votes:out.length>VOTE_CAP?out.slice(out.length-VOTE_CAP):out};
+}
+async function saveDoc(doc){
+  const body='key='+encodeURIComponent(KEY)+'&value='+encodeURIComponent(JSON.stringify(doc));
+  const r=await fetch(UPDATE,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const j=await r.json().catch(()=>null);
+  if(!j||j.status!==1)throw new Error('bucket rejected write');
+}
+/* read → merge my vote → write → read back and confirm it landed (bucket has no
+   optimistic concurrency, so a clobbered write is detected and retried) */
+async function castVote(o){
+  const name=(el('nick').value||'').trim().slice(0,40)||'Anonymous';
+  el('submit-state').textContent='Submitting…';
+  for(let attempt=1;attempt<=3;attempt++){
+    const doc=await loadDoc();
+    const mine={id:myId,name,ts:Date.now(),o};
+    doc.votes=doc.votes.filter(v=>v.id!==myId).concat(mine);
+    doc.updated=new Date().toISOString();
+    while(JSON.stringify(doc).length>VALUE_CAP&&doc.votes.length>1)doc.votes.shift();
+    await saveDoc(doc);
+    const back=await loadDoc();
+    if(back.votes.some(v=>v.id===myId)){
+      myVote=mine; saveJson(LS.vote,mine);
+      el('submit-state').textContent='';
+      return true;
+    }
+    await new Promise(r=>setTimeout(r,900*attempt));  // clobbered by a racing ballot — re-merge
+  }
+  throw new Error('vote kept losing to a racing write');
+}
+async function retractVote(){
+  const doc=await loadDoc();
+  doc.votes=doc.votes.filter(v=>v.id!==myId);
+  doc.updated=new Date().toISOString();
+  await saveDoc(doc);
+  myVote=null; localStorage.removeItem(LS.vote);
+}
+
+/* --------------------------------------------------------------------- dom */
+const el=id=>document.getElementById(id);
+let toastT;
+function toast(msg,err){
+  const t=el('toast'); t.textContent=msg; t.className='show'+(err?' err':'');
+  clearTimeout(toastT); toastT=setTimeout(()=>t.className='',2600);
+}
+
+/* -------------------------------------------------------------- vote view */
+function ballotIds(){return order.filter(i=>inc.has(i))}
+function renderBallot(){
+  const ul=el('ballot');
+  if(ul.childElementCount!==N){                       // build once, then update in place
+    ul.textContent='';
+    for(const i of order.slice()){                    // rows follow the current order
+      const m=MOVIES[i];
+      const li=document.createElement('li');
+      li.className='row'; li.dataset.id=i; li.dataset.p=m.p;
+      const g=document.createElement('button'); g.className='grip'; g.textContent='≡'; g.setAttribute('aria-label','drag '+m.t);
+      const pos=document.createElement('span'); pos.className='pos';
+      const cb=document.createElement('input'); cb.type='checkbox'; cb.className='inc';
+      cb.setAttribute('aria-label','include '+m.t);
+      cb.checked=inc.has(i);
+      cb.addEventListener('change',()=>{cb.checked?inc.add(i):inc.delete(i);updateBallot();saveDraft()});
+      const ttl=document.createElement('span'); ttl.className='ttl';
+      const t=document.createElement('span'); t.className='t'; t.textContent=m.t;
+      ttl.appendChild(t);
+      if(m.n){const nb=document.createElement('span');nb.className='badge-new';nb.textContent='NEW';ttl.appendChild(nb)}
+      const y=document.createElement('span'); y.className='y'; y.textContent=' '+(m.y);
+      ttl.appendChild(y);
+      const mv=document.createElement('span'); mv.className='mv';
+      const up=document.createElement('button'); up.textContent='▲'; up.setAttribute('aria-label','move '+m.t+' up');
+      up.addEventListener('click',()=>{const k=order.indexOf(i);if(k>0){[order[k-1],order[k]]=[order[k],order[k-1]];renderBallot();saveDraft()}});
+      const dn=document.createElement('button'); dn.textContent='▼'; dn.setAttribute('aria-label','move '+m.t+' down');
+      dn.addEventListener('click',()=>{const k=order.indexOf(i);if(k<N-1){[order[k+1],order[k]]=[order[k],order[k+1]];renderBallot();saveDraft()}});
+      mv.append(up,dn);
+      li.append(g,pos,cb,ttl,mv);
+      ul.appendChild(li);
+    }
+    wireDrag(ul);
+  }
+  // sync DOM order + badges
+  for(const i of order)ul.appendChild(ul.querySelector(`li[data-id="${i}"]`));
+  updateBallot();
+}
+function updateBallot(){
+  let k=0;
+  for(const li of el('ballot').children){
+    const on=inc.has(+li.dataset.id);
+    li.classList.toggle('off',!on);
+    li.querySelector('.pos').textContent=on?++k:'—';
+  }
+  el('c-in').textContent=k;
+  el('b-submit').disabled=k<3;
+}
+el('c-all').textContent=N;
+
+/* pointer-drag reordering — handle-only so page scroll stays free everywhere else */
+let drag=null;
+function wireDrag(ul){
+  ul.addEventListener('pointerdown',e=>{
+    const g=e.target.closest('.grip'); if(!g||drag)return;
+    if(e.pointerType==='mouse'&&e.button!==0)return;
+    e.preventDefault();
+    const li=g.closest('li');
+    const r=li.getBoundingClientRect();
+    drag={li,pid:e.pointerId,dx:e.clientX-r.left,dy:e.clientY-r.top,w:r.width,lastY:e.clientY};
+    g.setPointerCapture(e.pointerId);
+    g.addEventListener('pointermove',onMove);
+    g.addEventListener('pointerup',onUp);
+    g.addEventListener('pointercancel',onUp);
+    li.classList.add('drag');
+    Object.assign(li.style,{position:'fixed',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px',zIndex:60});
+    document.body.classList.add('no-select');
+    drag.timer=setInterval(()=>{                     // keep scrolling while pointer parks at an edge
+      if(!drag)return;
+      if(drag.lastY<70)scrollBy(0,-16); else if(innerHeight-drag.lastY<70)scrollBy(0,16);
+    },50);
+  });
+  function onMove(e){
+    if(!drag)return;
+    drag.lastY=e.clientY;
+    drag.li.style.top=(e.clientY-drag.dy)+'px';
+    drag.li.style.left=Math.max(0,Math.min(innerWidth-drag.w,e.clientX-drag.dx))+'px';
+    let before=null;
+    for(const x of drag.li.parentElement.children){
+      if(x===drag.li)continue;
+      const b=x.getBoundingClientRect();
+      if(b.top+b.height/2>e.clientY){before=x;break}
+    }
+    drag.li.parentElement[before?'insertBefore':'appendChild'](drag.li,before);
+  }
+  function onUp(e){
+    if(!drag)return;
+    clearInterval(drag.timer);
+    const li=drag.li; drag=null;
+    li.classList.remove('drag'); li.style.cssText='';
+    document.body.classList.remove('no-select');
+    const g=e.currentTarget;
+    g.removeEventListener('pointermove',onMove);
+    g.removeEventListener('pointerup',onUp);
+    g.removeEventListener('pointercancel',onUp);
+    order=[...el('ballot').children].map(x=>+x.dataset.id);
+    renderBallot(); saveDraft();
+  }
+}
+
+/* ------------------------------------------------------------- scoring */
+function median(a){
+  if(!a.length)return null;
+  const s=[...a].sort((x,y)=>x-y),m=s.length>>1;
+  return s.length%2?s[m]:(s[m-1]+s[m])/2;
+}
+function scoreBoard(votes){
+  const st=MOVIES.map(()=>({pts:0,n:0,f:0,pos:[]}));
+  for(const v of votes){
+    const L=v.o.length;
+    v.o.forEach((id,i)=>{
+      const s=st[id];
+      s.pts+=L>1?MAXPTS*(L-1-i)/(L-1):MAXPTS;
+      s.n++; s.pos.push(i+1); if(i===0)s.f++;
+    });
+  }
+  const rows=MOVIES.map((m,i)=>({...st[i],id:i,med:median(st[i].pos)}));
+  rows.sort((a,b)=> b.pts-a.pts || (a.med??99)-(b.med??99) || b.f-a.f || MOVIES[a.id].y-MOVIES[b.id].y);
+  return rows;
+}
+let sortMode='pts';
+function resort(rows){
+  const cmp={
+    pts:(a,b)=>b.pts-a.pts||(a.med??99)-(b.med??99)||b.f-a.f,
+    med:(a,b)=>(a.med??99)-(b.med??99)||b.pts-a.pts,
+    n:(a,b)=>b.n-a.n||b.pts-a.pts,
+    f:(a,b)=>b.f-a.f||b.pts-a.pts,
+  }[sortMode];
+  rows.sort(cmp);
+  return rows;
+}
+let lastDoc=null,lastFetch=0;
+async function refresh(){
+  try{
+    lastDoc=await loadDoc(); lastFetch=Date.now(); el('dot').className='dot';
+  }catch(e){
+    el('dot').className='dot stale';
+    if(!lastDoc)el('s-age').textContent='offline — will keep retrying';
+  }
+  if(lastDoc)renderResults();
+}
+function fmtAge(){
+  if(!lastFetch)return '—';
+  const s=Math.round((Date.now()-lastFetch)/1000);
+  return s<60?s+'s ago':Math.round(s/60)+'m ago';
+}
+function renderResults(){
+  const votes=lastDoc.votes;
+  el('s-votes').textContent=votes.length;
+  el('s-age').textContent=fmtAge();
+  const mine=votes.find(v=>v.id===myId);
+  el('s-you').textContent=mine?`you voted as ${mine.name}`:'';
+  el('b-clear').hidden=!mine;
+  const rows=resort(scoreBoard(votes));
+  const p=el('podium'); p.textContent='';
+  ['🥇','🥈','🥉'].forEach((med,k)=>{
+    if(!votes.length||!rows[k])return;
+    const m=MOVIES[rows[k].id];
+    const c=document.createElement('div'); c.className='pcard m'+(k+1);
+    const md=document.createElement('span'); md.className='medal'; md.textContent=med;
+    const t=document.createElement('span'); t.className='t'; t.textContent=m.t;
+    const y=document.createElement('span'); y.className='y'; y.textContent=m.y;
+    const pts=document.createElement('span'); pts.className='pts'; pts.textContent=rows[k].pts.toFixed(0)+' pts';
+    c.append(md,t,y,pts);
+    p.appendChild(c);
+  });
+  const tb=el('rows'); tb.textContent='';
+  const myRank=new Map();
+  if(mine)mine.o.forEach((id,i)=>myRank.set(id,i+1));
+  rows.forEach((r,k)=>{
+    const m=MOVIES[r.id];
+    const tr=document.createElement('tr');
+    if(mine&&myRank.get(r.id)===1)tr.classList.add('you');   // your number one, tinted
+    const c1=document.createElement('td'); c1.className='rank m'+(k<3?k+1:''); c1.textContent=k<3?['🥇','🥈','🥉'][k]:k+1;
+    const c2=document.createElement('td'); c2.className='film';
+    const ft=document.createElement('span'); ft.className='t'; ft.textContent=m.t;
+    const fs=document.createElement('span'); fs.className='sub'; fs.textContent=` ${m.y} · ranked by ${r.n}${r.f?` · ${r.f}× #1`:''}`;
+    c2.append(ft,fs);
+    const mk=(v,cls)=>{const td=document.createElement('td');td.className='num'+(cls?' '+cls:'');td.textContent=v;return td};
+    tr.append(c1,c2,mk(r.pts.toFixed(1)),mk(r.med==null?'—':r.med.toFixed(1)),
+              mk(r.n,'hide-s'),mk(r.f,'hide-s'),mk(myRank.get(r.id)??'—'));
+    tb.appendChild(tr);
+  });
+}
+el('th-rank').onclick=el('th-you').onclick=()=>{};
+el('th-pts').onclick=()=>{sortMode='pts';renderResults()};
+el('th-med').onclick=()=>{sortMode='med';renderResults()};
+el('th-n').onclick=()=>{sortMode='n';renderResults()};
+el('th-firsts').onclick=()=>{sortMode='f';renderResults()};
+setInterval(()=>{if(!el('view-results').hidden)el('s-age').textContent=fmtAge()},1000);
+
+/* ------------------------------------------------------------- tabs */
+function showTab(name){
+  const vote=name!=='results';
+  el('view-vote').hidden=!vote; el('view-results').hidden=vote;
+  el('tab-vote').setAttribute('aria-selected',String(vote));
+  el('tab-results').setAttribute('aria-selected',String(!vote));
+  history.replaceState(null,'',vote?'#':'#results');
+  if(!vote){refresh();if(!tick)tick=setInterval(()=>{if(!document.hidden&&!el('view-results').hidden)refresh()},10000)}
+}
+el('tab-vote').onclick=()=>{history.replaceState(null,'','#');showTab('vote')};
+el('tab-results').onclick=()=>{history.replaceState(null,'','#results');showTab('results')};
+let tick=null;
+
+/* ------------------------------------------------------------- buttons */
+el('b-all').onclick=()=>{inc=new Set(order);renderBallot();saveDraft()};
+el('b-none').onclick=()=>{inc=new Set();renderBallot();saveDraft()};
+el('b-shuffle').onclick=()=>{for(let i=order.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[order[i],order[j]]=[order[j],order[i]]}renderBallot();saveDraft()};
+el('b-submit').onclick=async()=>{
+  const b=ballotIds();
+  if(b.length<3){toast('Rank at least 3 films',1);return}
+  el('b-submit').disabled=true;
+  try{
+    await castVote(b);
+    toast('Ballot submitted 🎉');
+    el('b-submit').textContent='Update my ranking';
+    el('tab-results').click();
+  }catch(e){toast('Couldn\'t reach the poll server — try again',1);el('submit-state').textContent=''}
+  finally{el('b-submit').disabled=ballotIds().length<3}
+};
+el('b-refresh').onclick=()=>refresh().then(()=>toast('Refreshed'));
+el('b-share').onclick=async()=>{
+  const url=location.href.split('?')[0];
+  try{await navigator.clipboard.writeText(url);toast('Link copied — share it 🎬')}
+  catch(e){toast(url)}
+};
+el('b-export').onclick=()=>{
+  if(!lastDoc){toast('Nothing to export yet',1);return}
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(lastDoc,null,1)],{type:'application/json'}));
+  a.download='mcu-poll-'+new Date().toISOString().slice(0,10)+'.json';
+  a.click(); URL.revokeObjectURL(a.href);
+};
+el('b-clear').onclick=async()=>{
+  el('b-clear').disabled=true;
+  try{await retractVote();toast('Your vote was removed');refresh()}
+  catch(e){toast('Couldn\'t reach the poll server',1)}
+  finally{el('b-clear').disabled=false}
+};
+
+/* ---------------------------------------------------------------- boot */
+el('nick').value=loadJson(LS.draft)?.nick||'';
+el('nick').addEventListener('input',()=>saveJson(LS.draft,{order,inc:[...inc],nick:el('nick').value}));
+if(myVote){el('b-submit').textContent='Update my ranking';el('nick').value=el('nick').value||myVote.name}
+renderBallot();
+loadDoc().then(doc=>{lastDoc=doc;lastFetch=Date.now();if(!el('view-results').hidden)renderResults()}).catch(()=>{});
+if(location.hash==='#results')showTab('results');
+window.__poll={
+  ready:true,key:KEY,movies:N,
+  get included(){return inc.size},
+  get votes(){return lastDoc?lastDoc.votes.length:-1},
+  board:()=>scoreBoard(lastDoc?lastDoc.votes:[]).map(r=>({id:r.id,pts:+r.pts.toFixed(2)})),
+  ballot:()=>ballotIds(),
+};
+</script>
+</body>
+</html>
