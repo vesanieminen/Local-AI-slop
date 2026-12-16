@@ -63,6 +63,15 @@ let castOk = false;
   ok(b2[0] === b1[1] && b2[1] === b1[0] && JSON.stringify(b2.slice(2)) === JSON.stringify(b1.slice(2)),
     'desktop: ▲ nudges a film up one slot');
 
+  /* ⇈ sends a deep row to the very top, ⇊ sends it to the very bottom */
+  const jid = +(await page.locator('#ballot li.row').nth(12).getAttribute('data-id'));
+  await page.locator(`#ballot li[data-id="${jid}"] .mv button.jump`).first().click();
+  const b3 = await page.evaluate('window.__poll.ballot()');
+  ok(b3[0] === jid && b3[1] === b2[0], 'desktop: ⇈ jumps a film to the very top');
+  await page.locator(`#ballot li[data-id="${jid}"] .mv button.jump`).last().click();
+  const b4 = await page.evaluate('window.__poll.ballot()');
+  ok(b4[b4.length - 1] === jid && b4.length === b2.length, 'desktop: ⇊ drops a film to the very bottom');
+
   /* exclude five films */
   for (let i = 0; i < 5; i++) await page.locator('#ballot li.row').nth(i).locator('.inc').uncheck();
   ok(await page.evaluate('window.__poll.included') === 34, 'desktop: unchecking drops films from the ballot');
