@@ -26,6 +26,7 @@ jobs:
             args: --url http://127.0.0.1:8123/
           - example: dinobrawl-3d   # self-serving static example
           - example: glb-viewer     # self-serving static example
+          - example: mcu-poll       # self-serving; votes into a throwaway textdb bucket
 
     steps:
       - uses: actions/checkout@v4
