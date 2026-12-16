@@ -3,9 +3,10 @@
    live poll is never touched, then drives the things that matter for a
    phone-first tap-to-rank UI: 39 films listed, tapping ranks films in order,
    re-tapping removes, "All 39" appends the rest, a full desktop ballot really
-   lands in the remote bucket and renders on the live board, mobile taps work —
-   and zero console errors throughout. Cleans up by deleting the scratch bucket.
-   Exits non-zero on any failure. */
+   lands in the remote bucket and renders on the live board, every film carries
+   its linked Wikimedia poster and the thumbs actually load, the UI is themed in
+   Doomsday green, mobile taps work — and zero console errors throughout.
+   Cleans up by deleting the scratch bucket. Exits non-zero on any failure. */
 import { chromium } from 'playwright';
 import http from 'http';
 import { readFile } from 'fs/promises';
@@ -39,10 +40,15 @@ const ok = (cond, what, detail = '') => {
   cond ? pass++ : fail++;
 };
 const errors = [];
+const posterErrors = [];
 const open = async (vp) => {
   const page = await browser.newPage(vp);
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  page.on('console', m => {
+    // a hotlinked poster that 429s would log a resource error; poster loading is
+    // asserted explicitly below, so keep CDN noise out of the app-error gate
+    if (m.type() === 'error') (/wikimedia/.test(m.text()) ? posterErrors : errors).push('console: ' + m.text());
+  });
   return page;
 };
 const rowCount = page => page.locator('#picked li.row, #unpicked li.row').count();
@@ -58,6 +64,20 @@ let castOk = false;
   ok(await rowCount(page) === 39, 'desktop: 39 rows rendered');
   ok(await page.evaluate('window.__poll.included') === 0, 'desktop: fresh visitor starts with 0 ranked');
   ok(await page.locator('#empty').isVisible(), 'desktop: "start tapping" empty state shows');
+
+  /* theme: Doomsday green, not the old MCU red */
+  const green = s => { const [r, g, b] = s.match(/\d+/g).map(Number); return g > r && g > b && g >= 80; };
+  const markBg = await page.evaluate('getComputedStyle(document.querySelector(".brand .mark")).backgroundColor');
+  ok(green(markBg), 'desktop: brand mark is Doomsday green', markBg);
+  const btnBg = await page.evaluate('getComputedStyle(document.getElementById("b-submit")).backgroundColor');
+  ok(green(btnBg), 'desktop: submit button is Doomsday green', btnBg);
+
+  /* posters: every row has one, pointing at the Wikimedia thumb CDN, and they load */
+  ok(await page.locator('#picked .pth, #unpicked .pth').count() === 39, 'desktop: every row carries a poster');
+  await page.waitForFunction(
+    '[...document.querySelectorAll("#picked .pth img, #unpicked .pth img")].filter(x => x.complete && x.naturalWidth > 0).length >= 5',
+    null, { timeout: 30000 });
+  ok(true, 'desktop: in-viewport posters render pixels');
 
   /* tap-to-rank: first tap = #1, second tap = #2, re-tap removes */
   await page.locator('#unpicked li[data-id="5"]').click();
@@ -92,9 +112,22 @@ let castOk = false;
 
   ok(await page.locator('#rows .brow').count() === 39, 'desktop: leaderboard lists every film');
   ok(await page.locator('#podium .pcard').count() === 3, 'desktop: podium shows the top 3');
+  await page.waitForFunction(
+    '[...document.querySelectorAll("#podium .pth img")].filter(x => x.complete && x.naturalWidth > 0).length >= 3',
+    null, { timeout: 30000 });
+  ok(await page.locator('#rows .brow .pth img').count() === 39, 'desktop: every board row shows a poster');
   const topPts = await page.evaluate('window.__poll.board()[0].pts');
   ok(topPts > 0, 'desktop: leader has points', `${topPts.toFixed(1)}`);
   await page.screenshot({ path: '/tmp/opencode/mcu-poll-desktop.png' });
+
+  /* every one of the 39 poster URLs must answer 200 (checked from node, lazy-loaded or not) */
+  const posterSrcs = await page.evaluate('Array.from(new Set([...document.querySelectorAll("#picked .pth img, #unpicked .pth img")].map(x => x.src)))');
+  let pOk = 0;
+  for (const u of posterSrcs) {
+    try { const r = await fetch(u, { headers: { 'User-Agent': 'mcu-poll-verify/1.0' } }); if (r.ok) pOk++; await r.arrayBuffer(); }
+    catch (e) { /* counts as a miss */ }
+  }
+  ok(posterSrcs.length === 39 && pOk === 39, 'network: all 39 poster thumbs fetch OK', `${pOk}/${posterSrcs.length}`);
   await page.close();
 }
 
@@ -140,6 +173,7 @@ try {
 
 ok(castOk, 'desktop: full vote flow completed end-to-end');
 ok(errors.length === 0, 'zero console errors / pageerrors', errors.join(' | ').slice(0, 300));
+ok(posterErrors.length === 0, 'zero poster (Wikimedia CDN) load errors', posterErrors.join(' | ').slice(0, 300));
 
 await browser.close();
 server.close();
