@@ -63,6 +63,11 @@ let castOk = false;
   ok(await page.evaluate('window.__poll.movies') === 39, 'desktop: 39 films in the slate');
   ok(await rowCount(page) === 39, 'desktop: 39 rows rendered');
   ok(await page.evaluate('window.__poll.included') === 0, 'desktop: fresh visitor starts with 0 ranked');
+  ok(await page.evaluate('getComputedStyle(document.querySelector("#unpicked li.row")).opacity') === '1',
+    'desktop: unranked films are full brightness, not dimmed');
+  const rowBg = await page.evaluate('getComputedStyle(document.querySelector("#unpicked li.row")).backgroundColor');
+  const bgAvg = rowBg.match(/[0-9]+/g).slice(0, 3).reduce((a, x) => a + +x, 0) / 3;
+  ok(bgAvg >= 26, 'desktop: rows are not near-black', rowBg);
   ok(await page.locator('#empty').isVisible(), 'desktop: "start tapping" empty state shows');
 
   /* theme: Doomsday green, not the old MCU red */
@@ -157,6 +162,18 @@ try {
   await page.waitForFunction('window.__poll.votes >= 1', null, { timeout: 30000 });
   ok(await page.locator('#rows .brow').count() === 39, 'mobile: live board renders after tap');
   await page.screenshot({ path: '/tmp/opencode/mcu-poll-mobile.png' });
+  await page.close();
+}
+
+/* ---------------- legacy drafts must NOT preselect anything ---------------- */
+{
+  const page = await open({ viewport: { width: 390, height: 844 } });
+  await page.addInitScript(order => localStorage.setItem('mcu-poll-draft',
+    JSON.stringify({ order, inc: [...order], nick: 'Legacy Tester' })), [...Array(39).keys()]);
+  await page.goto(`http://127.0.0.1:${PORT}/?poll=${KEY}`, { waitUntil: 'load' });
+  await page.waitForFunction('window.__poll && window.__poll.ready', null, { timeout: 20000 });
+  ok(await page.evaluate('window.__poll.included') === 0,
+    'legacy: an old checkbox-era draft (all 39 selected) starts fresh with nothing ranked');
   await page.close();
 }
 

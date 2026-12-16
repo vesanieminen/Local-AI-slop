@@ -14,22 +14,22 @@
 :root{
   /* palette from Avengers: Doomsday — cloak-green darks, Doomsday green with a brighter glow,
      and the torchlight/silver/bronze of Doom's hall for the podium */
-  --bg:#0a0f0c; --panel:#121a14; --panel2:#17231a; --line:#26382b;
-  --ink:#e9f2ea; --dim:#94a896;
-  --doom:#1d761c; --doom-hi:#43d646; --doom-glow:rgba(67,214,70,.35);
+  --bg:#101712; --panel:#1a241d; --panel2:#233127; --line:#364b3b;
+  --ink:#eef6ef; --dim:#a9bfae;
+  --doom:#1d761c; --doom-hi:#4be050; --doom-glow:rgba(75,224,80,.4);
   --gold:#c9922e; --silver:#c9cfc4; --bronze:#b07d37;
   --err:#e62429; --ok:#3ecf8e; --rowh:62px;
 }
 *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
 html{color-scheme:dark}
 body{
-  margin:0; background:radial-gradient(1200px 500px at 50% -180px,#112916 0%,var(--bg) 62%);
+  margin:0; background:radial-gradient(1200px 500px at 50% -180px,#1e3a24 0%,var(--bg) 62%);
   color:var(--ink); font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   min-height:100dvh;
 }
 a{color:inherit}
 header{
-  position:sticky; top:0; z-index:40; background:rgba(10,15,12,.92); backdrop-filter:blur(8px);
+  position:sticky; top:0; z-index:40; background:rgba(16,23,18,.92); backdrop-filter:blur(8px);
   border-bottom:1px solid var(--line); padding:calc(8px + env(safe-area-inset-top)) 14px 8px;
 }
 .hdr{max-width:880px; margin:0 auto; display:flex; align-items:center; gap:12px}
@@ -71,7 +71,7 @@ li.row{
   transition:background .15s;
 }
 li.row:active{background:var(--panel2)}
-li.row.off{opacity:.5}
+li.row.off{opacity:1}          /* unranked films stay full brightness — selection shows by the green rank badge, not by dimming */
 .grip{
   cursor:grab; touch-action:none; width:38px; height:46px; flex:0 0 38px; border-radius:8px;
   display:flex; align-items:center; justify-content:center; color:var(--dim); font-size:19px;
@@ -92,12 +92,11 @@ li.row.off .pos{border-style:dashed; font-size:14px}
 .ttl .y{color:var(--dim); font-size:.82rem}
 .pth{
   position:relative; flex:0 0 40px; width:40px; height:56px; border-radius:7px; overflow:hidden;
-  background:linear-gradient(160deg,#20361f,#0e1a10 75%); border:1px solid var(--line);
+  background:linear-gradient(160deg,#2c4530,#16281b 75%); border:1px solid var(--line);
   display:flex; align-items:center; justify-content:center;
 }
-.pth::before{content:"\1F3AC"; font-size:15px; opacity:.5}
+.pth::before{content:"\1F3AC"; font-size:15px; opacity:.55}
 .pth img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block}
-li.row.off .pth img{opacity:.55}
 .ttl .badge-new{background:var(--doom-hi); color:#04130a; font-size:.62rem; font-weight:800; border-radius:4px; padding:1px 5px; margin-left:6px; vertical-align:1px}
 .empty{
   text-align:center; color:var(--dim); padding:26px 16px; border:2px dashed var(--line); border-radius:14px;
@@ -108,7 +107,7 @@ li.row.off .pth img{opacity:.55}
 .sep::after{content:""; flex:1; border-top:1px solid var(--line)}
 
 .submitbar{
-  position:fixed; left:0; right:0; bottom:0; z-index:45; background:rgba(10,15,12,.94); backdrop-filter:blur(10px);
+  position:fixed; left:0; right:0; bottom:0; z-index:45; background:rgba(16,23,18,.94); backdrop-filter:blur(10px);
   border-top:1px solid var(--line); padding:10px 14px calc(10px + env(safe-area-inset-bottom));
 }
 .submitbar .inner{max-width:880px; margin:0 auto; display:flex; gap:12px; align-items:center}
@@ -328,7 +327,7 @@ const UPDATE='https://textdb.online/update';   // no trailing slash — it would
 const VOTE_CAP=600, VALUE_CAP=190000;          // textdb hard-limits values at 200k chars
 
 /* ----------------------------------------------------------------- local state */
-const LS={id:'mcu-poll-id',draft:'mcu-poll-draft',vote:'mcu-poll-mine'};
+const LS={id:'mcu-poll-id',draft:'mcu-poll-draft-v2',vote:'mcu-poll-mine'};   // v2: legacy checkbox-era drafts must not arrive pre-ranked
 const rand8=()=>crypto.getRandomValues(new Uint8Array(4)).reduce((a,b)=>a*256+b,0).toString(16).padStart(8,'0');
 let myId=localStorage.getItem(LS.id);
 if(!myId||!/^[0-9a-f]{8}$/.test(myId)){myId=rand8();localStorage.setItem(LS.id,myId);}
